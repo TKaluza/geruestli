@@ -1,11 +1,11 @@
 <script lang="ts">
   import type { Outline, PackingItem, Plan, Point, ScaffoldConfig, ScaffoldSystem, Vec } from '../domain/types';
+  import type { Inventory } from '../domain/inventory';
   import type { OpeningPosition, Sketch, SketchSolution, WallOpeningCheck } from '../domain/sketch';
   import {
-    SYSTEMS,
     WARN_DEVIATION_CM,
     appendWall,
-    buildPlan,
+    buildPlanWithStock,
     closeChain,
     emptySketch,
     openingCheck,
@@ -16,6 +16,8 @@
   } from '../engine/index';
   import { errorMessage } from './format';
   import { applySelections } from './planUtil';
+  import { stockInfo, type StockInfo } from './stock';
+  import StockBanner from './StockBanner.svelte';
   import * as E from './sketchEdit';
   import type { SelItem } from './sketchEdit';
   import { scaffoldFields, type FieldRect } from './sketchGeometry';
@@ -32,12 +34,15 @@
     sketch: Sketch;
     config: ScaffoldConfig;
     system: ScaffoldSystem | undefined;
+    systems: ScaffoldSystem[];
+    inventory: Inventory;
     selections: Record<string, number>;
     onsketch: (next: Sketch) => void;
     onconfig: (c: ScaffoldConfig) => void;
     onselections: (next: Record<string, number>) => void;
+    onlager?: () => void;
   }
-  let { sketch, config, system, selections, onsketch, onconfig, onselections }: Props = $props();
+  let { sketch, config, system, systems, inventory, selections, onsketch, onconfig, onselections, onlager }: Props = $props();
 
   const warnCm = WARN_DEVIATION_CM;
   let selection = $state<SelItem[]>([]);
@@ -97,7 +102,7 @@
     try {
       const outline = sketchToOutline(sketch, sol);
       if (!outline) return { kind: 'none', reason: 'Die Wände bilden keinen zusammenhängenden Wandzug – Gerüstplanung nicht möglich.' };
-      const plan = applySelections(buildPlan(outline, system, { ...config }), selections);
+      const plan = applySelections(buildPlanWithStock(outline, system, { ...config }, inventory), selections);
       // Translation outline → sketch coordinates (sketchToOutline shifts rounded coordinates to min 0).
       const used = new Set(sketch.walls.flatMap((w) => [w.a, w.b]));
       let mx = Infinity, my = Infinity;
@@ -111,6 +116,14 @@
       return { kind: 'ok', outline, plan, packing: packingList(plan, { ...config }), shift };
     } catch (e) {
       return { kind: 'error', error: errorMessage(e) };
+    }
+  });
+  const stock = $derived.by((): { info: StockInfo | null; error: string | null } => {
+    if (planResult.kind !== 'ok') return { info: null, error: null };
+    try {
+      return { info: stockInfo(planResult.plan, { ...config }, inventory), error: null };
+    } catch (e) {
+      return { info: null, error: errorMessage(e) };
     }
   });
   const fieldData = $derived.by((): { fields: FieldRect[]; corners: Point[]; shift: Vec } => {
@@ -227,7 +240,7 @@
 
   <section>
     <h2>Gerüst</h2>
-    <SystemConfig systems={SYSTEMS} {config} onchange={onconfig} />
+    <SystemConfig {systems} {config} onchange={onconfig} />
   </section>
 
   {#if planResult.kind === 'ok'}
@@ -237,17 +250,23 @@
         <p>Die Skizze ist unterbestimmt – die Gerüstplanung beruht auf geschätzten Längen.</p>
       </div>
     {/if}
+    <StockBanner info={stock.info} error={stock.error} {onlager} />
     <section>
       <h2>Wände</h2>
       {#if planResult.plan.walls.length === 0}
         <p class="hint">Keine Wand mit Gerüst.</p>
       {:else}
-        <WallResults plan={planResult.plan} onselect={(id, i) => onselections({ ...selections, [id]: i })} />
+        <WallResults
+          plan={planResult.plan}
+          onselect={(id, i) => onselections({ ...selections, [id]: i })}
+          overStock={stock.info?.over}
+          onredistribute={stock.info?.limited ? () => onselections({}) : undefined}
+        />
       {/if}
     </section>
     <section>
       <h2>Packliste</h2>
-      <PackingList items={planResult.packing} />
+      <PackingList items={planResult.packing} stock={stock.info?.check} />
     </section>
   {:else if planResult.kind === 'error'}
     <div class="error" role="alert">

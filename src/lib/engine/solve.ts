@@ -15,8 +15,20 @@ const MAX_FIELD_TYPES = 64;
  * If nothing fits in the range, the single solution with the smallest
  * reachable total >= minLength is returned, so the result is never empty for
  * minLength > 0 (given at least one valid field length).
+ *
+ * `limits` optionally caps the count per field length (absent length, null or
+ * Infinity = unlimited; 0 = that length is unavailable). Without any finite
+ * limit the unlimited algorithm above runs unchanged. With finite limits a
+ * bounded DP is used (see `solveBounded`): same Pareto selection and sorting;
+ * if nothing fits the range, the smallest feasible total above maxLength is
+ * returned, or [] if the limits allow no total >= minLength at all.
  */
-export function solveRun(req: RunRequirement, fieldLengths: Cm[], maxResults = 5): RunSolution[] {
+export function solveRun(
+  req: RunRequirement,
+  fieldLengths: Cm[],
+  maxResults = 5,
+  limits?: Map<Cm, number | null>,
+): RunSolution[] {
   const lengths = [...new Set(
     (fieldLengths ?? [])
       .filter((f) => Number.isFinite(f))
@@ -31,6 +43,10 @@ export function solveRun(req: RunRequirement, fieldLengths: Cm[], maxResults = 5
     ? Math.min(Math.max(minLength, Math.round(req.maxLength)), MAX_RUN_LENGTH)
     : minLength;
   const limit = Number.isFinite(maxResults) ? Math.max(1, Math.floor(maxResults)) : 5;
+
+  if (limits && [...limits.values()].some((v) => typeof v === 'number' && Number.isFinite(v))) {
+    return solveBounded(lengths, limits, minLength, maxLength, limit);
+  }
 
   // Upper bound for the fallback: some multiple of the smallest field lies in
   // [minLength, minLength + smallest).
@@ -90,6 +106,123 @@ export function solveRun(req: RunRequirement, fieldLengths: Cm[], maxResults = 5
   }
 
   return spread(front, limit).map(toSolution);
+}
+
+/**
+ * Bounded variant: layered DP over the field lengths (longest first). Layer i
+ * holds, for every total t, the best (fieldCount, distinct lengths) using only
+ * lengths[0..i]; choice[i][t] records how many of lengths[i] were taken.
+ * Bounded lengths try every count c <= min(limit, t / length) (O(T · c)),
+ * unbounded ones use the O(T) coin-change recurrence. Field count is exact;
+ * the distinct-length tie-break is exact for bounded lengths and heuristic
+ * for unbounded ones (as in the unlimited solver).
+ */
+function solveBounded(
+  allLengths: Cm[],
+  limits: Map<Cm, number | null>,
+  minLength: Cm,
+  maxLength: Cm,
+  maxResults: number,
+): RunSolution[] {
+  const caps: number[] = [];
+  const lengths: Cm[] = [];
+  for (const l of allLengths) {
+    const v = limits.get(l);
+    const cap = typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : Infinity;
+    if (cap === 0) continue;
+    lengths.push(l);
+    caps.push(cap);
+  }
+  const k = lengths.length;
+  if (k === 0) return [];
+
+  // If the available fields can reach >= minLength at all, adding fields one
+  // by one crosses minLength by less than the largest length, so the smallest
+  // such total is < minLength + largest.
+  const upper = Math.max(maxLength, minLength + lengths[0] - 1);
+  const INF = 0xffff;
+  const size = upper + 1;
+  let prevCount = new Uint16Array(size).fill(INF);
+  let prevDistinct = new Uint16Array(size);
+  let curCount = new Uint16Array(size);
+  let curDistinct = new Uint16Array(size);
+  prevCount[0] = 0;
+  const choice = new Uint16Array(size * k); // choice[i*size + t]
+
+  for (let i = 0; i < k; i++) {
+    const l = lengths[i];
+    const cap = caps[i];
+    const base = i * size;
+    if (cap === Infinity) {
+      for (let t = 0; t <= upper; t++) {
+        let bc = prevCount[t];
+        let bd = prevDistinct[t];
+        let ch = 0;
+        if (t >= l && curCount[t - l] !== INF) {
+          const c = curCount[t - l] + 1;
+          const d = curDistinct[t - l] + (choice[base + t - l] === 0 ? 1 : 0);
+          if (c < bc || (c === bc && d < bd)) {
+            bc = c;
+            bd = d;
+            ch = choice[base + t - l] + 1;
+          }
+        }
+        curCount[t] = bc;
+        curDistinct[t] = bd;
+        choice[base + t] = ch;
+      }
+    } else {
+      for (let t = 0; t <= upper; t++) {
+        let bc = prevCount[t];
+        let bd = prevDistinct[t];
+        let ch = 0;
+        const maxC = Math.min(cap, Math.floor(t / l));
+        for (let c = 1; c <= maxC; c++) {
+          const p = t - c * l;
+          if (prevCount[p] === INF) continue;
+          const cc = prevCount[p] + c;
+          const dd = prevDistinct[p] + 1;
+          if (cc < bc || (cc === bc && dd < bd)) {
+            bc = cc;
+            bd = dd;
+            ch = c;
+          }
+        }
+        curCount[t] = bc;
+        curDistinct[t] = bd;
+        choice[base + t] = ch;
+      }
+    }
+    [prevCount, curCount] = [curCount, prevCount];
+    [prevDistinct, curDistinct] = [curDistinct, prevDistinct];
+  }
+  const count = prevCount; // final layer
+
+  const toSolution = (total: number): RunSolution => {
+    const used = new Array<number>(k).fill(0);
+    let t = total;
+    for (let i = k - 1; i >= 0; i--) {
+      used[i] = choice[i * size + t];
+      t -= used[i] * lengths[i];
+    }
+    const fields: Cm[] = [];
+    for (let i = 0; i < k; i++) for (let j = used[i]; j > 0; j--) fields.push(lengths[i]);
+    return { fields, totalLength: total, overhang: total - minLength, fieldCount: fields.length };
+  };
+
+  const front: number[] = [];
+  let bestSoFar = INF;
+  for (let t = minLength; t <= maxLength; t++) {
+    if (count[t] < bestSoFar) {
+      bestSoFar = count[t];
+      front.push(t);
+    }
+  }
+  if (front.length === 0) {
+    for (let t = maxLength + 1; t <= upper; t++) if (count[t] !== INF) return [toSolution(t)];
+    return [];
+  }
+  return spread(front, maxResults).map(toSolution);
 }
 
 /** Picks `limit` items evenly spread over `items`, always keeping first and last. */

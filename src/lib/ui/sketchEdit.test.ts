@@ -112,6 +112,8 @@ describe('storage', () => {
     config: { systemId: 's', deckWidth: 70, wallGap: 20, maxOverhang: 50 },
     sketch: { points: [], walls: [], measurements: [] },
     selections: { template: {}, designer: {} },
+    inventory: { systems: [{ id: 's', name: 'S', fieldLengths: [100], deckWidths: [70] }], parts: [], stock: [] },
+    lager: false,
   };
 
   it('falls back on garbage', () => {

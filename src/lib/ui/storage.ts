@@ -5,6 +5,8 @@
  */
 import type { Cm, ScaffoldConfig } from '../domain/types';
 import type { Measurement, Opening, Side, Sketch, SketchPoint, SketchWall } from '../domain/sketch';
+import type { Inventory, PartKind, PartType, StockEntry } from '../domain/inventory';
+import type { ScaffoldSystem } from '../domain/types';
 
 export type Mode = 'template' | 'designer';
 
@@ -16,10 +18,16 @@ export interface AppState {
   sketch: Sketch;
   /** Selected solution index per plan wall id, separately for both modes. */
   selections: { template: Record<string, number>; designer: Record<string, number> };
+  /** Warehouse: systems, part types and stock. */
+  inventory: Inventory;
+  /** Whether the Lager tab is shown (the drawing mode stays in `mode`). */
+  lager: boolean;
 }
 
 export const STORAGE_KEY = 'geruestli.state.v1';
-const VERSION = 1;
+/** Version 2 added `inventory` and `lager`; version 1 data is still loaded (inventory → default). */
+const VERSION = 2;
+const READABLE_VERSIONS = [1, 2];
 
 export interface Store {
   load(): unknown;
@@ -118,9 +126,54 @@ export function parseSketch(v: unknown): Sketch | null {
   return { points, walls, measurements };
 }
 
+const PART_KINDS: PartKind[] = ['field', 'frame', 'deck', 'guardrail', 'toeboard', 'diagonal', 'baseJack', 'anchor'];
+const isPosInt = (v: unknown): v is number => isNum(v) && Number.isInteger(v) && v > 0;
+
+function cmList(v: unknown): number[] {
+  if (!Array.isArray(v)) return [];
+  return [...new Set(v.filter(isPosInt))].sort((a, b) => a - b);
+}
+
+/**
+ * Parses a stored inventory. Invalid systems/parts/stock entries are dropped; parts of unknown
+ * systems and stock of unknown parts are removed. Returns null if no valid system remains.
+ */
+export function parseInventory(v: unknown): Inventory | null {
+  if (!isObj(v) || !Array.isArray(v.systems) || !Array.isArray(v.parts) || !Array.isArray(v.stock)) return null;
+  const systems: ScaffoldSystem[] = [];
+  for (const x of v.systems) {
+    if (!isObj(x) || !isStr(x.id) || typeof x.name !== 'string') continue;
+    if (systems.some((s) => s.id === x.id)) continue;
+    const fieldLengths = cmList(x.fieldLengths);
+    const deckWidths = cmList(x.deckWidths);
+    if (fieldLengths.length === 0 || deckWidths.length === 0) continue;
+    systems.push({ id: x.id, name: x.name, fieldLengths, deckWidths });
+  }
+  if (systems.length === 0) return null;
+  const sids = new Set(systems.map((s) => s.id));
+  const parts: PartType[] = [];
+  for (const x of v.parts) {
+    if (!isObj(x) || !isStr(x.id) || !isStr(x.systemId) || !sids.has(x.systemId)) continue;
+    if (!PART_KINDS.includes(x.kind as PartKind) || parts.some((p) => p.id === x.id)) continue;
+    const part: PartType = { id: x.id, systemId: x.systemId, kind: x.kind as PartKind, name: typeof x.name === 'string' ? x.name : x.id };
+    if (isPosInt(x.length)) part.length = x.length;
+    if (isPosInt(x.width)) part.width = x.width;
+    if (isPosInt(x.height)) part.height = x.height;
+    parts.push(part);
+  }
+  const pids = new Set(parts.map((p) => p.id));
+  const stock: StockEntry[] = [];
+  for (const x of v.stock) {
+    if (!isObj(x) || !isStr(x.partId) || !pids.has(x.partId) || stock.some((e) => e.partId === x.partId)) continue;
+    if (x.count === null) stock.push({ partId: x.partId, count: null });
+    else if (isNum(x.count) && x.count >= 0) stock.push({ partId: x.partId, count: Math.floor(x.count) });
+  }
+  return { systems, parts, stock };
+}
+
 /** Merges stored data into the defaults field by field; anything invalid falls back to the default. */
 export function parseState(raw: unknown, defaults: AppState): AppState {
-  if (!isObj(raw) || raw.version !== VERSION || !isObj(raw.state)) return defaults;
+  if (!isObj(raw) || !READABLE_VERSIONS.includes(raw.version as number) || !isObj(raw.state)) return defaults;
   const s = raw.state;
   const values: Record<string, Record<string, Cm>> = { ...defaults.valuesByTemplate };
   if (isObj(s.valuesByTemplate)) {
@@ -140,6 +193,8 @@ export function parseState(raw: unknown, defaults: AppState): AppState {
       template: numRecord(sel.template) ?? {},
       designer: numRecord(sel.designer) ?? {},
     },
+    inventory: parseInventory(s.inventory) ?? defaults.inventory,
+    lager: s.lager === true,
   };
 }
 

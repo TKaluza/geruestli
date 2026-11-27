@@ -6,3 +6,4 @@ export { simpleRule } from './rules';
 export { solveRun } from './solve';
 export { buildPlan, packingList } from './plan';
 export * from './sketch';
+export * from './inventory';

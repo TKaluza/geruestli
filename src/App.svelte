@@ -1,8 +1,12 @@
 <script lang="ts">
   import type { Cm, Outline, PackingItem, Plan, ScaffoldConfig, ShapeTemplate } from './lib/domain/types';
   import type { Sketch as SketchData } from './lib/domain/sketch';
-  import { DEFAULT_CONFIG, SYSTEMS, buildPlan, emptySketch, packingList, sketchFromOutline, templates } from './lib/engine/index';
+  import type { Inventory } from './lib/domain/inventory';
+  import { DEFAULT_CONFIG, buildPlanWithStock, defaultInventory, emptySketch, packingList, sketchFromOutline, templates } from './lib/engine/index';
   import { errorMessage } from './lib/ui/format';
+  import { normalizeConfig, stockInfo, syncInventory, type StockInfo } from './lib/ui/stock';
+  import StockBanner from './lib/ui/StockBanner.svelte';
+  import StockEditor from './lib/ui/StockEditor.svelte';
   import { applySelections } from './lib/ui/planUtil';
   import { flushSave, loadState, scheduleSave, type AppState, type Mode } from './lib/ui/storage';
   import ShapePicker from './lib/ui/ShapePicker.svelte';
@@ -17,6 +21,16 @@
     return Object.fromEntries(t.params.map((p) => [p.key, p.default]));
   }
 
+  /** Default inventory; engine errors must not leave a blank page. */
+  function initialInventory(): { inventory: Inventory; error: string | null } {
+    try {
+      return { inventory: defaultInventory(), error: null };
+    } catch (e) {
+      return { inventory: { systems: [], parts: [], stock: [] }, error: errorMessage(e) };
+    }
+  }
+  const inv0 = initialInventory();
+
   // ---- State (restored from storage, defaults on missing/bad data) ----
   const initial = loadState({
     mode: 'template',
@@ -25,7 +39,18 @@
     config: { ...DEFAULT_CONFIG },
     sketch: emptySketch(),
     selections: { template: {}, designer: {} },
+    inventory: inv0.inventory,
+    lager: false,
   });
+
+  /** Stored inventories are re-synced (field parts ↔ lengths × widths); on error keep as loaded. */
+  function loadedInventory(inv: Inventory): Inventory {
+    try {
+      return inv.systems.length > 0 ? syncInventory(inv) : inv;
+    } catch {
+      return inv;
+    }
+  }
 
   let mode = $state<Mode>(initial.mode);
   let templateId = $state(initial.templateId);
@@ -37,6 +62,9 @@
   let sketch = $state.raw<SketchData>(initial.sketch);
   let designerSelections = $state<Record<string, number>>(initial.selections.designer);
   let convertError = $state<string | null>(null);
+  let inventory = $state.raw<Inventory>(loadedInventory(initial.inventory));
+  /** Lager tab shown; `mode` stays the drawing mode the results refer to. */
+  let lager = $state(initial.lager);
 
   $effect(() => {
     const snapshot: AppState = $state.snapshot({
@@ -46,6 +74,8 @@
       config,
       sketch,
       selections: { template: selections, designer: designerSelections },
+      inventory,
+      lager,
     }) as AppState;
     scheduleSave(snapshot);
   });
@@ -64,7 +94,10 @@
   // ---- Derived ----
   const template = $derived(templates.find((t) => t.id === templateId));
   const values = $derived(template ? (valuesByTemplate[template.id] ?? defaults(template)) : {});
-  const system = $derived(SYSTEMS.find((s) => s.id === config.systemId) ?? SYSTEMS[0]);
+  const systems = $derived(inventory.systems);
+  /** Config with a valid system id / deck width of the inventory (fallback to the first). */
+  const cfg = $derived(normalizeConfig(config, systems));
+  const system = $derived(systems.find((s) => s.id === cfg.systemId));
 
   type Result =
     | { ok: true; outline: Outline; plan: Plan; packing: PackingItem[] }
@@ -73,10 +106,10 @@
   /** Plan from (template, values, config); engine errors become a message instead of a blank page. */
   const basePlan = $derived.by((): { ok: true; outline: Outline; plan: Plan } | { ok: false; error: string } => {
     if (!template) return { ok: false, error: 'Keine Grundformen verfügbar.' };
-    if (!system) return { ok: false, error: 'Kein Gerüstsystem verfügbar.' };
+    if (!system) return { ok: false, error: inv0.error ? `Lager nicht verfügbar: ${inv0.error}` : 'Kein Gerüstsystem verfügbar.' };
     try {
       const outline = template.build({ ...values });
-      const plan = buildPlan(outline, system, { ...config });
+      const plan = buildPlanWithStock(outline, system, { ...cfg }, inventory);
       return { ok: true, outline, plan };
     } catch (e) {
       return { ok: false, error: errorMessage(e) };
@@ -88,13 +121,36 @@
     if (!basePlan.ok) return basePlan;
     const plan = applySelections(basePlan.plan, selections);
     try {
-      return { ok: true, outline: basePlan.outline, plan, packing: packingList(plan, { ...config }) };
+      return { ok: true, outline: basePlan.outline, plan, packing: packingList(plan, { ...cfg }) };
     } catch (e) {
       return { ok: false, error: errorMessage(e) };
     }
   });
 
+  const stock = $derived.by((): { info: StockInfo | null; error: string | null } => {
+    if (!result.ok) return { info: null, error: null };
+    try {
+      return { info: stockInfo(result.plan, { ...cfg }, inventory), error: null };
+    } catch (e) {
+      return { info: null, error: errorMessage(e) };
+    }
+  });
+
   // ---- Actions ----
+  function setMode(m: Mode) {
+    mode = m;
+    lager = false;
+  }
+
+  function openLager() {
+    lager = true;
+    window.scrollTo({ top: 0 });
+  }
+
+  function activateSystem(id: string) {
+    config = normalizeConfig({ ...cfg, systemId: id }, systems);
+  }
+
   function selectTemplate(id: string) {
     if (id === templateId) return;
     templateId = id;
@@ -119,6 +175,7 @@
       designerSelections = {};
       convertError = null;
       mode = 'designer';
+      lager = false;
       window.scrollTo({ top: 0 });
     } catch (e) {
       convertError = errorMessage(e);
@@ -128,20 +185,39 @@
 
 <header>
   <h1>Rüstli-Rechner</h1>
-  <p>{mode === 'designer' ? 'Wand-Designer' : 'Gerüstfelder für einfache Grundrisse'}</p>
+  <p>{lager ? 'Lager und Gerüstsysteme' : mode === 'designer' ? 'Wand-Designer' : 'Gerüstfelder für einfache Grundrisse'}</p>
 </header>
 
 <main>
   <div class="modes segmented" role="radiogroup" aria-label="Modus">
-    <button type="button" role="radio" aria-checked={mode === 'template'} onclick={() => (mode = 'template')}>Vorlage</button>
-    <button type="button" role="radio" aria-checked={mode === 'designer'} onclick={() => (mode = 'designer')}>Designer</button>
+    <button type="button" role="radio" aria-checked={!lager && mode === 'template'} onclick={() => setMode('template')}>Vorlage</button>
+    <button type="button" role="radio" aria-checked={!lager && mode === 'designer'} onclick={() => setMode('designer')}>Designer</button>
+    <button type="button" role="radio" aria-checked={lager} class="lager-tab" onclick={openLager}>Lager</button>
   </div>
 
-  {#if mode === 'designer'}
+  {#if lager}
+    {#if inv0.error && systems.length === 0}
+      <div class="error" role="alert">
+        <strong>Lager nicht verfügbar</strong>
+        <p>{inv0.error}</p>
+      </div>
+    {:else}
+      <StockEditor
+        {inventory}
+        activeSystemId={cfg.systemId}
+        modeName={mode === 'designer' ? 'Designer' : 'Vorlage'}
+        onchange={(next) => (inventory = next)}
+        onactivate={activateSystem}
+      />
+    {/if}
+  {:else if mode === 'designer'}
     <Designer
       {sketch}
-      {config}
+      config={cfg}
       {system}
+      {systems}
+      {inventory}
+      onlager={openLager}
       selections={designerSelections}
       onsketch={(next) => (sketch = next)}
       onconfig={(c) => (config = c)}
@@ -162,27 +238,34 @@
 
   <section>
     <h2>Gerüst</h2>
-    <SystemConfig systems={SYSTEMS} {config} onchange={(c) => (config = c)} />
+    <SystemConfig {systems} config={cfg} onchange={(c) => (config = c)} />
   </section>
 
   {#if result.ok}
     <section>
       <h2>Skizze</h2>
-      <Sketch outline={result.outline} plan={result.plan} {config} />
+      <Sketch outline={result.outline} plan={result.plan} config={cfg} />
       <button type="button" class="btn accent to-designer" onclick={editInDesigner}>✎ Im Designer bearbeiten</button>
       {#if convertError}
         <div class="error" role="alert"><strong>Umwandlung nicht möglich</strong><p>{convertError}</p></div>
       {/if}
     </section>
 
+    <StockBanner info={stock.info} error={stock.error} onlager={openLager} />
+
     <section>
       <h2>Wände</h2>
-      <WallResults plan={result.plan} onselect={selectSolution} />
+      <WallResults
+        plan={result.plan}
+        onselect={selectSolution}
+        overStock={stock.info?.over}
+        onredistribute={stock.info?.limited ? () => (selections = {}) : undefined}
+      />
     </section>
 
     <section>
       <h2>Packliste</h2>
-      <PackingList items={result.packing} />
+      <PackingList items={result.packing} stock={stock.info?.check} />
     </section>
   {:else}
     <section>
