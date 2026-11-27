@@ -1,0 +1,4 @@
+# Only resolve package versions that have been published for at least 7 days
+# (value in minutes). Protects against freshly published, possibly compromised
+# releases. Do not lower this or add exclusions without a good reason.
+minimumReleaseAge: 10080
