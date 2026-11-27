@@ -1,0 +1,173 @@
+/**
+ * Tiny persistence layer for the app state. Currently localStorage under a versioned key;
+ * the interface (load / scheduleSave / flush) is kept small so it can later be swapped for
+ * IndexedDB or multiple projects.
+ */
+import type { Cm, ScaffoldConfig } from '../domain/types';
+import type { Measurement, Opening, Side, Sketch, SketchPoint, SketchWall } from '../domain/sketch';
+
+export type Mode = 'template' | 'designer';
+
+export interface AppState {
+  mode: Mode;
+  templateId: string;
+  valuesByTemplate: Record<string, Record<string, Cm>>;
+  config: ScaffoldConfig;
+  sketch: Sketch;
+  /** Selected solution index per plan wall id, separately for both modes. */
+  selections: { template: Record<string, number>; designer: Record<string, number> };
+}
+
+export const STORAGE_KEY = 'geruestli.state.v1';
+const VERSION = 1;
+
+export interface Store {
+  load(): unknown;
+  save(data: unknown): void;
+}
+
+export const localStore: Store = {
+  load() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  },
+  save(data) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    } catch {
+      /* quota / private mode: ignore */
+    }
+  },
+};
+
+// ---- Tolerant parsing ----
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const isStr = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
+
+function numRecord(v: unknown): Record<string, number> | null {
+  if (!isObj(v)) return null;
+  const out: Record<string, number> = {};
+  for (const [k, x] of Object.entries(v)) if (isNum(x)) out[k] = x;
+  return out;
+}
+
+function parseConfig(v: unknown, def: ScaffoldConfig): ScaffoldConfig {
+  if (!isObj(v)) return def;
+  return {
+    systemId: isStr(v.systemId) ? v.systemId : def.systemId,
+    deckWidth: isNum(v.deckWidth) ? v.deckWidth : def.deckWidth,
+    wallGap: isNum(v.wallGap) ? v.wallGap : def.wallGap,
+    maxOverhang: isNum(v.maxOverhang) ? v.maxOverhang : def.maxOverhang,
+  };
+}
+
+function parseSide(v: unknown): Side {
+  return v === 'left' || v === 'right' || v === 'none' ? v : 'right';
+}
+
+function parseOpening(v: unknown): Opening | null {
+  if (!isObj(v) || !isStr(v.id) || !isNum(v.gapBefore) || !isNum(v.width)) return null;
+  return { id: v.id, kind: v.kind === 'door' ? 'door' : 'window', gapBefore: v.gapBefore, width: v.width };
+}
+
+function parseMeasurement(v: unknown): Measurement | null {
+  if (!isObj(v) || !isStr(v.id) || !isNum(v.value)) return null;
+  const base = { id: v.id, ...(v.fixed === true ? { fixed: true } : {}), ...(v.assumed === true ? { assumed: true } : {}) };
+  if (v.type === 'distance' && isStr(v.a) && isStr(v.b)) return { ...base, type: 'distance', a: v.a, b: v.b, value: v.value };
+  if (v.type === 'pointLine' && isStr(v.point) && isStr(v.wall)) return { ...base, type: 'pointLine', point: v.point, wall: v.wall, value: v.value };
+  if (v.type === 'angle' && isStr(v.wallA) && isStr(v.wallB)) return { ...base, type: 'angle', wallA: v.wallA, wallB: v.wallB, value: v.value };
+  return null;
+}
+
+/** Parses a sketch; drops entries that reference unknown points/walls. Returns null if not a sketch at all. */
+export function parseSketch(v: unknown): Sketch | null {
+  if (!isObj(v) || !Array.isArray(v.points) || !Array.isArray(v.walls) || !Array.isArray(v.measurements)) return null;
+  const points: SketchPoint[] = [];
+  for (const p of v.points) if (isObj(p) && isStr(p.id) && isNum(p.x) && isNum(p.y)) points.push({ id: p.id, x: p.x, y: p.y });
+  const pids = new Set(points.map((p) => p.id));
+  const walls: SketchWall[] = [];
+  for (const w of v.walls) {
+    if (!isObj(w) || !isStr(w.id) || !isStr(w.a) || !isStr(w.b) || !pids.has(w.a) || !pids.has(w.b)) continue;
+    const wall: SketchWall = {
+      id: w.id,
+      a: w.a,
+      b: w.b,
+      scaffoldSide: parseSide(w.scaffoldSide),
+      openings: Array.isArray(w.openings) ? w.openings.map(parseOpening).filter((o): o is Opening => o !== null) : [],
+    };
+    if (isNum(w.closingGap)) wall.closingGap = w.closingGap;
+    walls.push(wall);
+  }
+  const wids = new Set(walls.map((w) => w.id));
+  const measurements: Measurement[] = [];
+  for (const raw of v.measurements) {
+    const m = parseMeasurement(raw);
+    if (!m) continue;
+    const ok =
+      m.type === 'distance' ? pids.has(m.a) && pids.has(m.b)
+      : m.type === 'pointLine' ? pids.has(m.point) && wids.has(m.wall)
+      : wids.has(m.wallA) && wids.has(m.wallB);
+    if (ok) measurements.push(m);
+  }
+  return { points, walls, measurements };
+}
+
+/** Merges stored data into the defaults field by field; anything invalid falls back to the default. */
+export function parseState(raw: unknown, defaults: AppState): AppState {
+  if (!isObj(raw) || raw.version !== VERSION || !isObj(raw.state)) return defaults;
+  const s = raw.state;
+  const values: Record<string, Record<string, Cm>> = { ...defaults.valuesByTemplate };
+  if (isObj(s.valuesByTemplate)) {
+    for (const [k, v] of Object.entries(s.valuesByTemplate)) {
+      const r = numRecord(v);
+      if (r && k in values) values[k] = { ...values[k], ...r };
+    }
+  }
+  const sel = isObj(s.selections) ? s.selections : {};
+  return {
+    mode: s.mode === 'designer' ? 'designer' : 'template',
+    templateId: isStr(s.templateId) && s.templateId in values ? s.templateId : defaults.templateId,
+    valuesByTemplate: values,
+    config: parseConfig(s.config, defaults.config),
+    sketch: parseSketch(s.sketch) ?? defaults.sketch,
+    selections: {
+      template: numRecord(sel.template) ?? {},
+      designer: numRecord(sel.designer) ?? {},
+    },
+  };
+}
+
+export function loadState(defaults: AppState, store: Store = localStore): AppState {
+  try {
+    return parseState(store.load(), defaults);
+  } catch {
+    return defaults;
+  }
+}
+
+let timer: ReturnType<typeof setTimeout> | null = null;
+let pending: AppState | null = null;
+let pendingStore: Store = localStore;
+
+/** Debounced save (default 400 ms). */
+export function scheduleSave(state: AppState, store: Store = localStore, delay = 400): void {
+  pending = state;
+  pendingStore = store;
+  if (timer) clearTimeout(timer);
+  timer = setTimeout(flushSave, delay);
+}
+
+/** Writes a pending save immediately (e.g. on pagehide). */
+export function flushSave(): void {
+  if (timer) clearTimeout(timer);
+  timer = null;
+  if (!pending) return;
+  pendingStore.save({ version: VERSION, state: pending });
+  pending = null;
+}

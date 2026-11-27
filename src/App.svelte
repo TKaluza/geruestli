@@ -1,27 +1,65 @@
 <script lang="ts">
   import type { Cm, Outline, PackingItem, Plan, ScaffoldConfig, ShapeTemplate } from './lib/domain/types';
-  import { DEFAULT_CONFIG, SYSTEMS, buildPlan, packingList, templates } from './lib/engine/index';
+  import type { Sketch as SketchData } from './lib/domain/sketch';
+  import { DEFAULT_CONFIG, SYSTEMS, buildPlan, emptySketch, packingList, sketchFromOutline, templates } from './lib/engine/index';
   import { errorMessage } from './lib/ui/format';
+  import { applySelections } from './lib/ui/planUtil';
+  import { flushSave, loadState, scheduleSave, type AppState, type Mode } from './lib/ui/storage';
   import ShapePicker from './lib/ui/ShapePicker.svelte';
   import DimensionForm from './lib/ui/DimensionForm.svelte';
   import SystemConfig from './lib/ui/SystemConfig.svelte';
   import Sketch from './lib/ui/Sketch.svelte';
   import WallResults from './lib/ui/WallResults.svelte';
   import PackingList from './lib/ui/PackingList.svelte';
+  import Designer from './lib/ui/Designer.svelte';
 
   function defaults(t: ShapeTemplate): Record<string, Cm> {
     return Object.fromEntries(t.params.map((p) => [p.key, p.default]));
   }
 
-  // ---- State ----
-  let templateId = $state(templates[0]?.id ?? '');
+  // ---- State (restored from storage, defaults on missing/bad data) ----
+  const initial = loadState({
+    mode: 'template',
+    templateId: templates[0]?.id ?? '',
+    valuesByTemplate: Object.fromEntries(templates.map((t) => [t.id, defaults(t)])),
+    config: { ...DEFAULT_CONFIG },
+    sketch: emptySketch(),
+    selections: { template: {}, designer: {} },
+  });
+
+  let mode = $state<Mode>(initial.mode);
+  let templateId = $state(initial.templateId);
   /** Entered values per template id, so switching shapes keeps earlier input. */
-  let valuesByTemplate = $state<Record<string, Record<string, Cm>>>(
-    Object.fromEntries(templates.map((t) => [t.id, defaults(t)])),
-  );
-  let config = $state<ScaffoldConfig>({ ...DEFAULT_CONFIG });
-  /** User-selected solution index per wall id. */
-  let selections = $state<Record<string, number>>({});
+  let valuesByTemplate = $state<Record<string, Record<string, Cm>>>(initial.valuesByTemplate);
+  let config = $state<ScaffoldConfig>(initial.config);
+  /** User-selected solution index per wall id (template mode). */
+  let selections = $state<Record<string, number>>(initial.selections.template);
+  let sketch = $state.raw<SketchData>(initial.sketch);
+  let designerSelections = $state<Record<string, number>>(initial.selections.designer);
+  let convertError = $state<string | null>(null);
+
+  $effect(() => {
+    const snapshot: AppState = $state.snapshot({
+      mode,
+      templateId,
+      valuesByTemplate,
+      config,
+      sketch,
+      selections: { template: selections, designer: designerSelections },
+    }) as AppState;
+    scheduleSave(snapshot);
+  });
+
+  $effect(() => {
+    const flush = () => flushSave();
+    const onVis = () => { if (document.visibilityState === 'hidden') flushSave(); };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  });
 
   // ---- Derived ----
   const template = $derived(templates.find((t) => t.id === templateId));
@@ -48,13 +86,7 @@
   /** Applies the user's selections (where still valid) and computes the packing list. */
   const result = $derived.by((): Result => {
     if (!basePlan.ok) return basePlan;
-    const plan: Plan = {
-      walls: basePlan.plan.walls.map((wp) => {
-        const sel = selections[wp.wall.id];
-        const valid = sel !== undefined && sel >= 0 && sel < wp.solutions.length;
-        return { ...wp, selected: valid ? sel : sel === undefined ? wp.selected : 0 };
-      }),
-    };
+    const plan = applySelections(basePlan.plan, selections);
     try {
       return { ok: true, outline: basePlan.outline, plan, packing: packingList(plan, { ...config }) };
     } catch (e) {
@@ -77,14 +109,45 @@
   function selectSolution(wallId: string, index: number) {
     selections[wallId] = index;
   }
+
+  /** Converts the current template outline into a designer sketch. */
+  function editInDesigner() {
+    if (!basePlan.ok) return;
+    if (sketch.walls.length > 0 && !confirm('Die bestehende Skizze im Designer wird ersetzt. Fortfahren?')) return;
+    try {
+      sketch = sketchFromOutline(basePlan.outline);
+      designerSelections = {};
+      convertError = null;
+      mode = 'designer';
+      window.scrollTo({ top: 0 });
+    } catch (e) {
+      convertError = errorMessage(e);
+    }
+  }
 </script>
 
 <header>
   <h1>Rüstli-Rechner</h1>
-  <p>Gerüstfelder für einfache Grundrisse</p>
+  <p>{mode === 'designer' ? 'Wand-Designer' : 'Gerüstfelder für einfache Grundrisse'}</p>
 </header>
 
 <main>
+  <div class="modes segmented" role="radiogroup" aria-label="Modus">
+    <button type="button" role="radio" aria-checked={mode === 'template'} onclick={() => (mode = 'template')}>Vorlage</button>
+    <button type="button" role="radio" aria-checked={mode === 'designer'} onclick={() => (mode = 'designer')}>Designer</button>
+  </div>
+
+  {#if mode === 'designer'}
+    <Designer
+      {sketch}
+      {config}
+      {system}
+      selections={designerSelections}
+      onsketch={(next) => (sketch = next)}
+      onconfig={(c) => (config = c)}
+      onselections={(next) => (designerSelections = next)}
+    />
+  {:else}
   <section>
     <h2>Grundform</h2>
     <ShapePicker {templates} selectedId={templateId} onselect={selectTemplate} />
@@ -106,6 +169,10 @@
     <section>
       <h2>Skizze</h2>
       <Sketch outline={result.outline} plan={result.plan} {config} />
+      <button type="button" class="btn accent to-designer" onclick={editInDesigner}>✎ Im Designer bearbeiten</button>
+      {#if convertError}
+        <div class="error" role="alert"><strong>Umwandlung nicht möglich</strong><p>{convertError}</p></div>
+      {/if}
     </section>
 
     <section>
@@ -126,6 +193,7 @@
       </div>
     </section>
   {/if}
+  {/if}
 </main>
 
 <style>
@@ -142,6 +210,9 @@
     padding: 0 var(--gutter) 3rem;
   }
   section { margin-top: 1.5rem; }
+  .modes { margin-top: 0.75rem; }
+  .modes > button { min-height: 3rem; font-size: 1.05rem; }
+  .to-designer { width: 100%; margin-top: 0.6rem; min-height: 3rem; }
   h2 {
     margin: 0 0 0.6rem;
     font-size: 0.95rem;

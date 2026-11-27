@@ -35,11 +35,11 @@ export interface SketchModel {
 }
 
 const add = (a: Point, b: Vec, s = 1): Point => ({ x: a.x + b.x * s, y: a.y + b.y * s });
-const fmt = (n: number) => Math.round(n * 10) / 10;
-const ptsAttr = (ps: Point[]) => ps.map((p) => `${fmt(p.x)},${fmt(p.y)}`).join(' ');
+export const fmt = (n: number) => Math.round(n * 10) / 10;
+export const ptsAttr = (ps: Point[]) => ps.map((p) => `${fmt(p.x)},${fmt(p.y)}`).join(' ');
 
 /** Angle of a direction in degrees, normalised to (-90, 90] so text is never upside down. */
-function uprightAngle(d: Vec): number {
+export function uprightAngle(d: Vec): number {
   let a = (Math.atan2(d.y, d.x) * 180) / Math.PI;
   if (a > 90) a -= 180;
   if (a <= -90) a += 180;
@@ -53,11 +53,10 @@ function unit(from: Point, to: Point): Vec {
   return { x: dx / len, y: dy / len };
 }
 
-export function buildSketch(outline: Outline, plan: Plan, config: ScaffoldConfig): SketchModel {
+/** Scaffold field rectangles of the selected solutions, in outline coordinates. `corners` collects all rectangle corners (for bounding boxes). */
+export function scaffoldFields(plan: Plan, config: ScaffoldConfig): { fields: FieldRect[]; corners: Point[] } {
   const fields: FieldRect[] = [];
-  const all: Point[] = [...outline.points];
-
-  // Scaffold fields along each wall.
+  const corners: Point[] = [];
   for (const wp of plan.walls) {
     const { wall, requirement } = wp;
     const d = unit(wall.from, wall.to);
@@ -71,7 +70,7 @@ export function buildSketch(outline: Outline, plan: Plan, config: ScaffoldConfig
       const p1 = add(p0, d, len);
       const p2 = add(p1, n, config.deckWidth);
       const p3 = add(p0, n, config.deckWidth);
-      all.push(p0, p1, p2, p3);
+      corners.push(p0, p1, p2, p3);
       fields.push({
         key: `${wall.id}-${i}`,
         points: ptsAttr([p0, p1, p2, p3]),
@@ -83,6 +82,13 @@ export function buildSketch(outline: Outline, plan: Plan, config: ScaffoldConfig
       along += len;
     });
   }
+  return { fields, corners };
+}
+
+export function buildSketch(outline: Outline, plan: Plan, config: ScaffoldConfig): SketchModel {
+  // Scaffold fields along each wall.
+  const { fields, corners } = scaffoldFields(plan, config);
+  const all: Point[] = [...outline.points, ...corners];
 
   // Bounding box of geometry (outline + scaffold).
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;

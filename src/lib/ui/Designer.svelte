@@ -1,0 +1,349 @@
+<script lang="ts">
+  import type { Outline, PackingItem, Plan, Point, ScaffoldConfig, ScaffoldSystem, Vec } from '../domain/types';
+  import type { OpeningPosition, Sketch, SketchSolution, WallOpeningCheck } from '../domain/sketch';
+  import {
+    SYSTEMS,
+    WARN_DEVIATION_CM,
+    appendWall,
+    buildPlan,
+    closeChain,
+    emptySketch,
+    openingCheck,
+    packingList,
+    removeLastWall,
+    sketchToOutline,
+    solveSketch,
+  } from '../engine/index';
+  import { errorMessage } from './format';
+  import { applySelections } from './planUtil';
+  import * as E from './sketchEdit';
+  import type { SelItem } from './sketchEdit';
+  import { scaffoldFields, type FieldRect } from './sketchGeometry';
+  import AppendPanel from './AppendPanel.svelte';
+  import DesignerCanvas from './DesignerCanvas.svelte';
+  import MeasurementList from './MeasurementList.svelte';
+  import PackingList from './PackingList.svelte';
+  import SelectionPanel from './SelectionPanel.svelte';
+  import StatusBanner from './StatusBanner.svelte';
+  import SystemConfig from './SystemConfig.svelte';
+  import WallResults from './WallResults.svelte';
+
+  interface Props {
+    sketch: Sketch;
+    config: ScaffoldConfig;
+    system: ScaffoldSystem | undefined;
+    selections: Record<string, number>;
+    onsketch: (next: Sketch) => void;
+    onconfig: (c: ScaffoldConfig) => void;
+    onselections: (next: Record<string, number>) => void;
+  }
+  let { sketch, config, system, selections, onsketch, onconfig, onselections }: Props = $props();
+
+  const warnCm = WARN_DEVIATION_CM;
+  let selection = $state<SelItem[]>([]);
+  let highlightId = $state<string | null>(null);
+  let actionError = $state<string | null>(null);
+  let panelHeight = $state(0);
+
+  // ---- Solve ----
+  type Solved = { ok: true; sol: SketchSolution | null } | { ok: false; error: string };
+  const solved = $derived.by((): Solved => {
+    if (sketch.walls.length === 0) return { ok: true, sol: null };
+    try {
+      return { ok: true, sol: solveSketch(sketch) };
+    } catch (e) {
+      return { ok: false, error: errorMessage(e) };
+    }
+  });
+  const sol = $derived(solved.ok ? solved.sol : null);
+  const pos = $derived<E.Positions>({ ...E.positionsOf(sketch), ...(sol?.points ?? {}) });
+  const residuals = $derived(sol?.residuals ?? {});
+  const freeIds = $derived(sol?.freePointIds ?? []);
+  const underdetermined = $derived(!!sol && sol.dof > 0);
+  const closed = $derived(E.isClosed(sketch));
+
+  const warnCount = $derived(
+    sketch.measurements.filter((m) => E.measurementState(m, residuals[m.id], warnCm) === 'warn').length,
+  );
+
+  // ---- Openings ----
+  const checks = $derived.by((): Record<string, WallOpeningCheck> => {
+    const out: Record<string, WallOpeningCheck> = {};
+    for (const w of sketch.walls) {
+      const L = E.wallLength(sketch, pos, w.id);
+      if (L == null) continue;
+      try {
+        out[w.id] = openingCheck(w, Math.round(L));
+      } catch {
+        /* drawn without openings */
+      }
+    }
+    return out;
+  });
+  const openingPositions = $derived(
+    Object.fromEntries(Object.entries(checks).map(([k, c]) => [k, c.positions])) as Record<string, OpeningPosition[]>,
+  );
+
+  // ---- Plan ----
+  type PlanResult =
+    | { kind: 'none'; reason: string }
+    | { kind: 'error'; error: string }
+    | { kind: 'ok'; outline: Outline; plan: Plan; packing: PackingItem[]; shift: Vec };
+  const planResult = $derived.by((): PlanResult => {
+    if (sketch.walls.length === 0) return { kind: 'none', reason: 'Noch keine Wände gezeichnet.' };
+    if (!solved.ok) return { kind: 'error', error: solved.error };
+    if (!sol) return { kind: 'none', reason: 'Keine Lösung.' };
+    if (!system) return { kind: 'error', error: 'Kein Gerüstsystem verfügbar.' };
+    try {
+      const outline = sketchToOutline(sketch, sol);
+      if (!outline) return { kind: 'none', reason: 'Die Wände bilden keinen zusammenhängenden Wandzug – Gerüstplanung nicht möglich.' };
+      const plan = applySelections(buildPlan(outline, system, { ...config }), selections);
+      // Translation outline → sketch coordinates (sketchToOutline shifts rounded coordinates to min 0).
+      const used = new Set(sketch.walls.flatMap((w) => [w.a, w.b]));
+      let mx = Infinity, my = Infinity;
+      for (const id of used) {
+        const q = pos[id];
+        if (!q) continue;
+        mx = Math.min(mx, Math.round(q.x));
+        my = Math.min(my, Math.round(q.y));
+      }
+      const shift = Number.isFinite(mx) ? { x: mx, y: my } : { x: 0, y: 0 };
+      return { kind: 'ok', outline, plan, packing: packingList(plan, { ...config }), shift };
+    } catch (e) {
+      return { kind: 'error', error: errorMessage(e) };
+    }
+  });
+  const fieldData = $derived.by((): { fields: FieldRect[]; corners: Point[]; shift: Vec } => {
+    if (planResult.kind !== 'ok') return { fields: [], corners: [], shift: { x: 0, y: 0 } };
+    try {
+      const f = scaffoldFields(planResult.plan, config);
+      return { fields: f.fields, corners: f.corners, shift: planResult.shift };
+    } catch {
+      return { fields: [], corners: [], shift: { x: 0, y: 0 } };
+    }
+  });
+
+  // ---- Edits ----
+  /** Runs an edit; solves and writes converged positions back; drops UI state of removed items. */
+  function apply(edit: () => Sketch) {
+    try {
+      let next = edit();
+      if (next.walls.length > 0) {
+        const s = solveSketch(next);
+        if (s.converged) next = E.withSolvedPositions(next, s.points);
+      }
+      const pids = new Set(next.points.map((p) => p.id));
+      const wids = new Set(next.walls.map((w) => w.id));
+      selection = selection.filter((s) => (s.kind === 'point' ? pids.has(s.id) : wids.has(s.id)));
+      if (highlightId && !next.measurements.some((m) => m.id === highlightId)) highlightId = null;
+      if (next.walls.length < sketch.walls.length) {
+        // Plan wall ids are w{index}: forget choices of walls that no longer exist (ids get reused).
+        const keep: Record<string, number> = {};
+        for (const [k, v] of Object.entries(selections)) {
+          const i = Number(k.replace(/^w/, ''));
+          if (Number.isInteger(i) && i < next.walls.length) keep[k] = v;
+        }
+        onselections(keep);
+      }
+      actionError = null;
+      onsketch(next);
+    } catch (e) {
+      actionError = errorMessage(e);
+    }
+  }
+
+  let canvasEl = $state<HTMLElement | null>(null);
+
+  function tap(item: SelItem) {
+    const wasEmpty = selection.length === 0;
+    selection = E.toggleSelection(selection, item);
+    if (wasEmpty && selection.length > 0) {
+      // The edit sheet covers the lower part of the screen: bring the drawing to the top.
+      requestAnimationFrame(() => {
+        const r = canvasEl?.getBoundingClientRect();
+        if (r && (r.top < 0 || r.bottom > window.innerHeight * 0.54)) window.scrollBy({ top: r.top - 8, behavior: 'smooth' });
+      });
+    }
+  }
+</script>
+
+<div class="designer" style:padding-bottom={`${panelHeight + 16}px`}>
+  {#if !solved.ok}
+    <div class="error" role="alert">
+      <strong>Berechnung nicht möglich</strong>
+      <p>{solved.error}</p>
+    </div>
+  {:else}
+    <StatusBanner solution={sol} {warnCm} {warnCount} wallCount={sketch.walls.length} />
+  {/if}
+
+  {#if actionError}
+    <div class="error" role="alert">
+      <strong>Aktion nicht möglich</strong>
+      <p>{actionError}</p>
+      <button type="button" class="btn small" onclick={() => (actionError = null)}>OK</button>
+    </div>
+  {/if}
+
+  {#if sketch.walls.length > 0}
+    <section bind:this={canvasEl}>
+      <DesignerCanvas
+        {sketch}
+        {pos}
+        {freeIds}
+        {residuals}
+        {warnCm}
+        openings={openingPositions}
+        fields={fieldData.fields}
+        fieldCorners={fieldData.corners}
+        fieldShift={fieldData.shift}
+        {selection}
+        {highlightId}
+        ontap={tap}
+        onbackground={() => { selection = []; highlightId = null; }}
+      />
+      <p class="legend">
+        <span class="sw hatch"></span> Gebäude
+        <span class="sw free"></span> bewegliche Ecke
+        <span class="sw diag"></span> Diagonale
+        <span class="sw warn"></span> Abweichung ≥ {warnCm} cm
+      </p>
+      <p class="hint">Ecke oder Wand antippen zum Bearbeiten. Zwei Ecken antippen für ein Diagonalmass, Ecke + Wand für einen Abstand.</p>
+    </section>
+
+    <section>
+      <h2>Masse</h2>
+      <MeasurementList
+        {sketch}
+        {residuals}
+        {warnCm}
+        sortByDeviation={!!sol && sol.redundancy > 0}
+        {highlightId}
+        onhighlight={(id) => (highlightId = id)}
+        onedit={(next) => apply(() => next)}
+      />
+    </section>
+  {/if}
+
+  <section>
+    <h2>Gerüst</h2>
+    <SystemConfig systems={SYSTEMS} {config} onchange={onconfig} />
+  </section>
+
+  {#if planResult.kind === 'ok'}
+    {#if underdetermined}
+      <div class="note" role="note">
+        <strong>Masse noch nicht endgültig</strong>
+        <p>Die Skizze ist unterbestimmt – die Gerüstplanung beruht auf geschätzten Längen.</p>
+      </div>
+    {/if}
+    <section>
+      <h2>Wände</h2>
+      {#if planResult.plan.walls.length === 0}
+        <p class="hint">Keine Wand mit Gerüst.</p>
+      {:else}
+        <WallResults plan={planResult.plan} onselect={(id, i) => onselections({ ...selections, [id]: i })} />
+      {/if}
+    </section>
+    <section>
+      <h2>Packliste</h2>
+      <PackingList items={planResult.packing} />
+    </section>
+  {:else if planResult.kind === 'error'}
+    <div class="error" role="alert">
+      <strong>Gerüstplanung nicht möglich</strong>
+      <p>{planResult.error}</p>
+    </div>
+  {:else if sketch.walls.length > 0}
+    <div class="note"><p>{planResult.reason}</p></div>
+  {/if}
+</div>
+
+<div class="sheet" bind:clientHeight={panelHeight}>
+  <div class="sheet-inner">
+    {#if selection.length > 0}
+      <SelectionPanel
+        {sketch}
+        {pos}
+        {residuals}
+        {warnCm}
+        {selection}
+        {checks}
+        onedit={(next) => apply(() => next)}
+        onclear={() => (selection = [])}
+      />
+    {:else}
+      <AppendPanel
+        wallCount={sketch.walls.length}
+        {closed}
+        onappend={(len, turn, mode) => apply(() => appendWall(sketch, len, turn, mode))}
+        onclose={() => apply(() => closeChain(sketch))}
+        onremovelast={() => apply(() => removeLastWall(sketch))}
+        onreset={() => { selection = []; highlightId = null; onselections({}); apply(() => emptySketch()); }}
+      />
+    {/if}
+  </div>
+</div>
+
+<style>
+  .designer { display: flex; flex-direction: column; gap: 0.75rem; margin-top: 1rem; }
+  section { margin-top: 0.5rem; }
+  h2 {
+    margin: 0 0 0.6rem;
+    font-size: 0.95rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.2rem 0.4rem;
+    margin: 0.4rem 0 0;
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+  .sw { display: inline-block; width: 1rem; height: 0.7rem; border-radius: 2px; margin-left: 0.4rem; }
+  .sw:first-child { margin-left: 0; }
+  .sw.hatch { background: repeating-linear-gradient(45deg, var(--hatch) 0 2px, var(--building) 2px 5px); }
+  .sw.free { background: var(--free); border-radius: 50%; width: 0.75rem; height: 0.75rem; }
+  .sw.diag { height: 0; border-top: 2px dashed var(--ok); }
+  .sw.warn { height: 0; border-top: 3px solid var(--danger); }
+  .hint { margin: 0.3rem 0 0; font-size: 0.86rem; color: var(--muted); }
+  .error {
+    padding: 0.75rem 1rem;
+    border: 2px solid var(--danger);
+    border-radius: var(--radius);
+    background: var(--danger-soft);
+  }
+  .error strong { color: var(--danger); }
+  .error p { margin: 0.3rem 0; overflow-wrap: anywhere; }
+  .note {
+    padding: 0.6rem 0.9rem;
+    border: 2px solid var(--free);
+    border-radius: var(--radius);
+    background: var(--warn-soft);
+  }
+  .note strong { color: var(--warn); }
+  .note p { margin: 0.2rem 0 0; }
+  .sheet {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 10;
+    background: var(--surface);
+    border-top: 3px solid var(--accent);
+    box-shadow: 0 -6px 18px rgb(0 0 0 / 0.18);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .sheet-inner {
+    max-width: 52rem;
+    margin: 0 auto;
+    max-height: 46vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0.6rem var(--gutter) 0.7rem;
+  }
+</style>

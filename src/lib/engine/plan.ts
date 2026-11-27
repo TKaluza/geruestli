@@ -1,9 +1,9 @@
 import type { CornerRule, Outline, PackingItem, Plan, ScaffoldConfig, ScaffoldSystem } from '../domain/types';
 import { simpleRule } from './rules';
 import { solveRun } from './solve';
-import { deriveWalls } from './walls';
+import { deriveWallsWithSides } from './walls';
 
-/** Builds a complete plan: deriveWalls → rule → solveRun per wall; first solution selected. */
+/** Builds a complete plan: deriveWalls → rule → solveRun per wall; first solution selected. Walls with side 'none' get no WallPlan. */
 export function buildPlan(
   outline: Outline,
   system: ScaffoldSystem,
@@ -11,7 +11,7 @@ export function buildPlan(
   rule: CornerRule = simpleRule,
 ): Plan {
   return {
-    walls: deriveWalls(outline).map((wall) => {
+    walls: deriveWallsWithSides(outline).filter((x) => x.side !== 'none').map(({ wall }) => {
       const requirement = rule(wall, config);
       return { wall, requirement, solutions: solveRun(requirement, system.fieldLengths), selected: 0 };
     }),

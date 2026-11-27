@@ -1,5 +1,7 @@
 /** Shared domain contract. All lengths are integer centimetres. */
 
+import type { OpeningPosition, Side } from './sketch';
+
 /** A length in integer centimetres. */
 export type Cm = number;
 
@@ -10,7 +12,14 @@ export interface Point { x: Cm; y: Cm }
 export interface Vec { x: number; y: number }
 
 /** Building footprint (closed) or open wall line, as an ordered list of vertices. */
-export interface Outline { points: Point[]; closed: boolean }
+export interface Outline {
+  points: Point[];
+  closed: boolean;
+  /** Per segment i (points[i]→points[i+1]; closed: last→first): scaffold side, overrides the automatic side. */
+  sides?: Side[];
+  /** Per segment: openings (windows/doors) on that wall. */
+  openings?: OpeningPosition[][];
+}
 
 /** How a wall ends: free end, outside corner (Aussenecke), inside corner (Innenecke). */
 export type Joint = 'free' | 'outer' | 'inner';
@@ -26,6 +35,8 @@ export interface Wall {
   normal: Vec;
   startJoint: Joint;
   endJoint: Joint;
+  /** Openings (windows/doors) on this wall, offsets from `from`. */
+  openings?: OpeningPosition[];
 }
 
 /** A scaffold product system with its available field lengths and deck widths. */
