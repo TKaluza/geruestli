@@ -218,15 +218,21 @@ describe('cornerRule: free ends and walls without scaffold', () => {
     expect(planCorners(plan)).toEqual([]);
   });
 
-  it('non-right angles are approximated with tan(θ/2)', () => {
-    // pentagon-like corner with 45° turn: outer through (d+b)·tan 22.5° ≈ 38.5 → 39, abut d·tan 22.5° ≈ 8.3 → 8
+  it('near-right angles (±2°) are approximated with tan(θ/2); skew corners become mitre corners', () => {
+    // turn ≈ 89.03° (α ≈ 90.97°, class 'right'): outer through (d+b)·tan(44.51°) ≈ 91.4 → 91, abut d·tan ≈ 19.7 → 20
+    const r: Outline = { closed: false, points: [{ x: 0, y: 0 }, { x: 1000, y: 0 }, { x: 1017, y: -1000 }] };
+    const pr = buildPlan(r, STD, DEFAULT_CONFIG);
+    expect(planCorners(pr)[0]).toMatchObject({ kind: 'outer', exact: true, class: 'right', switchable: true, through: 'w0' });
+    expect(byId(pr, 'w0').requirement.end!.extension).toBe(91);
+    expect(byId(pr, 'w1').requirement.start!.extension).toBe(20);
+    // 45° turn (α = 135°, formerly tan-approximated through/abut): now 'adjustable', both runs end, d·cot(67.5°) ≈ 8.28 → 8
     const o: Outline = { closed: false, points: [{ x: 0, y: 0 }, { x: 1000, y: 0 }, { x: 1700, y: -700 }] };
     const plan = buildPlan(o, STD, DEFAULT_CONFIG);
     const c = planCorners(plan)[0];
-    expect(c).toMatchObject({ kind: 'outer', exact: false, through: 'w0' });
+    expect(c).toMatchObject({ kind: 'outer', exact: false, class: 'adjustable', alpha: 135, switchable: false });
     expect(Math.round(c.angle)).toBe(45);
-    expect(byId(plan, 'w0').requirement.end!.extension).toBe(39);
-    expect(byId(plan, 'w1').requirement.start!.extension).toBe(8);
+    expect([byId(plan, 'w0').requirement.end!.role, byId(plan, 'w0').requirement.end!.extension]).toEqual(['mitre', 8]);
+    expect([byId(plan, 'w1').requirement.start!.role, byId(plan, 'w1').requirement.start!.extension]).toEqual(['mitre', 8]);
   });
 });
 

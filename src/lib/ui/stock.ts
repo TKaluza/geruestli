@@ -70,11 +70,12 @@ export const KIND_LABEL: Record<PartKind, string> = {
   guardrailPost: 'Geländerpfosten',
   endGuardrail: 'Stirngeländer',
   endToeboard: 'Stirnbordbretter',
+  cornerDeck: 'Eckböden',
 };
 
 /** Display order of component kinds (Lager and Packliste). */
 export const KIND_ORDER: PartKind[] = [
-  'frame', 'guardrailPost', 'baseJack', 'deck', 'guardrail', 'toeboard', 'endGuardrail', 'endToeboard', 'diagonal', 'anchor', 'field',
+  'frame', 'guardrailPost', 'baseJack', 'deck', 'guardrail', 'toeboard', 'endGuardrail', 'endToeboard', 'cornerDeck', 'diagonal', 'anchor', 'field',
 ];
 
 /** Stock mode of an inventory (absent = 'fields'). */
@@ -82,8 +83,12 @@ export function stockMode(inventory: Inventory): 'fields' | 'components' {
   return inventory.mode === 'components' ? 'components' : 'fields';
 }
 
-/** Size of a part: "307 × 32 cm", "307 cm", "Breite 73 cm" or "". */
+/**
+ * Size of a part: "307 × 32 cm", "307 cm", "Breite 73 cm" or "". Corner decks have no size shown: their length is only
+ * a working id (61 for the Eckboden verstellbar), not a real dimension; they are told apart by name and article number.
+ */
 export function partSize(part: PartType): string {
+  if (part.kind === 'cornerDeck') return '';
   if (part.length !== undefined && part.width !== undefined) return `${part.length} × ${part.width} cm`;
   if (part.length !== undefined) return `${part.length} cm`;
   if (part.width !== undefined) return `Breite ${part.width} cm`;

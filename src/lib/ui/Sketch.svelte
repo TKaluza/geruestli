@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Cm, CornerInfo, Outline, Plan, ScaffoldConfig } from '../domain/types';
-  import { fieldColor } from './colors';
-  import { cornerMarkers } from './corners';
+  import { CORNER_DECK_COLOR, fieldColor } from './colors';
+  import { cornerMarkers, cornerNumberPos, cornerWedges, type CornerNumbers } from './corners';
   import CornerMarkers from './CornerMarkers.svelte';
   import { buildSketch } from './sketchGeometry';
 
@@ -12,8 +12,10 @@
     /** Corners with two runs (planCorners); markers are shown when `onflip` is given. */
     corners?: CornerInfo[];
     onflip?: (key: string) => void;
+    /** Corner numbers (E1, …) drawn at the building corners of the listed corners. */
+    numbers?: CornerNumbers;
   }
-  let { outline, plan, config, corners = [], onflip }: Props = $props();
+  let { outline, plan, config, corners = [], onflip, numbers }: Props = $props();
 
   const model = $derived(buildSketch(outline, plan, config));
   const fs = $derived(model.fontSize);
@@ -28,7 +30,22 @@
     const hp = Math.min((wp * h) / w, 0.75 * vh);
     return Math.max(w / wp, h / hp);
   });
-  const markers = $derived(onflip ? cornerMarkers(plan, corners, config) : []);
+  const markers = $derived(onflip ? cornerMarkers(plan, corners, config, 0, { numbers, mitreGap: 12 * u }) : []);
+  /** Wedges of the skew corners: filled where a corner deck closes them, dashed outline where open. */
+  const wedges = $derived(cornerWedges(corners));
+  const hasCovered = $derived(wedges.some((w) => w.covered));
+  const hasOpen = $derived(wedges.some((w) => !w.covered));
+  /** Corner numbers inside the building corners. */
+  const numberLabels = $derived.by(() => {
+    if (!numbers) return [];
+    const out: { key: string; text: string; x: number; y: number }[] = [];
+    for (const c of corners) {
+      const text = numbers[c.key];
+      const p = text ? cornerNumberPos(plan, c, fs * 0.95) : null;
+      if (p && text) out.push({ key: c.key, text, x: p.x, y: p.y });
+    }
+    return out;
+  });
 
   /** Field lengths used in the sketch, longest first, for the legend. */
   const legend = $derived.by(() => {
@@ -48,6 +65,14 @@
 
 <figure class="sketch" bind:clientWidth={widthPx}>
   <svg viewBox={model.viewBox} role="img" aria-label="Skizze Grundriss mit Gerüstfeldern">
+    {#if hasCovered}
+      <defs>
+        <pattern id="sk-cdeck" patternUnits="userSpaceOnUse" width={6 * u} height={6 * u} patternTransform="rotate(45)">
+          <rect width={6 * u} height={6 * u} fill={CORNER_DECK_COLOR} />
+          <line x1="0" y1="0" x2="0" y2={6 * u} stroke="#fff" stroke-opacity="0.55" stroke-width={2 * u} />
+        </pattern>
+      </defs>
+    {/if}
     {#if model.closed}
       <polygon class="building" points={model.outlinePoints} stroke-width={fs * 0.12} />
     {:else}
@@ -65,6 +90,18 @@
           transform={`rotate(${f.angle} ${f.center.x} ${f.center.y})`}
         >{f.length}</text>
       {/if}
+    {/each}
+
+    {#each wedges as w (w.key)}
+      {#if w.covered}
+        <polygon class="wedge covered" points={w.points} stroke-width={fs * 0.06} />
+      {:else}
+        <polygon class="wedge open" points={w.points} stroke-width={2 * u} stroke-dasharray={`${4 * u} ${3 * u}`} />
+      {/if}
+    {/each}
+
+    {#each numberLabels as n (n.key)}
+      <text class="corner-no" x={n.x} y={n.y} font-size={fs * 0.62} stroke-width={fs * 0.14}>{n.text}</text>
     {/each}
 
     {#each model.dimLines as l (l.key)}
@@ -101,6 +138,12 @@
             <span class="count">×{n}</span>
           </li>
         {/each}
+        {#if hasCovered}
+          <li><span class="swatch cdeck"></span><span>Eckboden</span></li>
+        {/if}
+        {#if hasOpen}
+          <li><span class="swatch open"></span><span>Ecke offen</span></li>
+        {/if}
       </ul>
       <p class="note">Masse in cm · Belagbreite {config.deckWidth} cm · Wandabstand {config.wallGap} cm</p>
     </figcaption>
@@ -141,6 +184,19 @@
     pointer-events: none;
   }
   .dim-line { stroke: var(--muted); }
+  .wedge.covered { fill: url(#sk-cdeck); stroke: var(--sketch-bg); }
+  .wedge.open { fill: var(--warn-soft); fill-opacity: 0.7; stroke: var(--warn); stroke-linejoin: round; }
+  .corner-no {
+    fill: var(--muted);
+    font-weight: 700;
+    text-anchor: middle;
+    dominant-baseline: central;
+    paint-order: stroke;
+    stroke: var(--building);
+    stroke-linejoin: round;
+  }
+  .swatch.cdeck { background: repeating-linear-gradient(45deg, var(--corner-deck) 0 3px, color-mix(in srgb, var(--corner-deck) 50%, #fff) 3px 5px); }
+  .swatch.open { border: 2px dashed var(--warn); background: var(--warn-soft); }
   .dim, .wall-label {
     fill: var(--text);
     text-anchor: middle;

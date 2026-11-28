@@ -68,6 +68,8 @@ export interface IsoItem {
   max: P2;
   fieldLength?: number;
   level?: number;
+  /** Corner key of corner-deck parts (deck / toeboard quads and guardrail lines in the wedge of a skew corner). */
+  cornerKey?: string;
   /** Building walls: 0..3 shade by face orientation on screen (0 = faces left, 3 = faces right). */
   shade?: number;
 }
@@ -154,11 +156,15 @@ export function buildItems(model: Model3D, rotation: Rotation): IsoItem[] {
     items.push(makeItem(items.length, 'quad', q.kind, q.points.map(rot), {
       ...(q.fieldLength !== undefined ? { fieldLength: q.fieldLength } : {}),
       ...(q.level !== undefined ? { level: q.level } : {}),
+      ...(q.cornerKey !== undefined ? { cornerKey: q.cornerKey } : {}),
     }));
   }
   for (const l of model.lines as Line3[]) {
     for (const [a, b] of splitLine(l.a, l.b, zs)) {
-      items.push(makeItem(items.length, 'line', l.kind, [rot(a), rot(b)], l.level !== undefined ? { level: l.level } : {}));
+      items.push(makeItem(items.length, 'line', l.kind, [rot(a), rot(b)], {
+        ...(l.level !== undefined ? { level: l.level } : {}),
+        ...(l.cornerKey !== undefined ? { cornerKey: l.cornerKey } : {}),
+      }));
     }
   }
   return items;
@@ -354,6 +360,7 @@ export function buildScene(model: Model3D, rotation: Rotation, padFraction = 0.0
 /** Style group of an item; consecutive items with the same key are merged into one SVG path. */
 export function styleKey(it: IsoItem): string {
   if (it.kind === 'buildingWall') return `buildingWall:${it.shade ?? 1}`;
+  if ((it.kind === 'deck' || it.kind === 'toeboard') && it.cornerKey !== undefined) return `${it.kind}:corner`;
   if (it.kind === 'deck' || it.kind === 'toeboard') return `${it.kind}:${it.fieldLength ?? 0}`;
   return it.kind;
 }
@@ -369,7 +376,10 @@ export function pathData(items: IsoItem[]): string {
     .join('');
 }
 
-export interface IsoPath { key: string; kind: ItemKind; type: 'quad' | 'line'; d: string; fieldLength?: number; shade?: number }
+/** corner: the path belongs to a corner deck (deck / toeboard quads or lines with cornerKey). */
+export interface IsoPath {
+  key: string; kind: ItemKind; type: 'quad' | 'line'; d: string; fieldLength?: number; shade?: number; corner?: boolean;
+}
 
 /** Merges consecutive items of the same style into paths (keeps the drawing order). */
 export function mergePaths(items: IsoItem[]): IsoPath[] {
@@ -379,7 +389,10 @@ export function mergePaths(items: IsoItem[]): IsoPath[] {
   const flush = () => {
     if (run.length === 0) return;
     const h = run[0];
-    out.push({ key: `${out.length}:${key}`, kind: h.kind, type: h.type, d: pathData(run), fieldLength: h.fieldLength, shade: h.shade });
+    out.push({
+      key: `${out.length}:${key}`, kind: h.kind, type: h.type, d: pathData(run), fieldLength: h.fieldLength, shade: h.shade,
+      ...(h.cornerKey !== undefined && (h.kind === 'deck' || h.kind === 'toeboard') ? { corner: true } : {}),
+    });
     run = [];
   };
   for (const it of items) {
@@ -402,6 +415,11 @@ export function isoLegend(model: Model3D): { length: number; count: number }[] {
     counts.set(q.fieldLength, (counts.get(q.fieldLength) ?? 0) + 1);
   }
   return [...counts.entries()].sort((a, b) => b[0] - a[0]).map(([length, count]) => ({ length, count }));
+}
+
+/** Number of corner decks per level shown in the model (deck quads with cornerKey on level 1). */
+export function isoCornerDecks(model: Model3D): number {
+  return model.quads.filter((q) => q.kind === 'deck' && q.cornerKey !== undefined && (q.level ?? 1) === 1).length;
 }
 
 /** Highest level in the model (0 = no scaffold). */

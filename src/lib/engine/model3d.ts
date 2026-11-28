@@ -2,6 +2,7 @@
 import type { Line3, LineKind, Model3D, Quad3, QuadKind, Vec3 } from '../domain/model3d';
 import type { Outline, Plan, Point, ScaffoldConfig, Wall } from '../domain/types';
 import { DEFAULT_HEIGHT_PARAMS, MAX_LEVELS, deckHeight, wallHeight, type HeightParams } from './height';
+import { planCorners } from './corners';
 import { needsEndGuard, solutionOffset } from './rules';
 import { deriveWallsWithSides } from './walls';
 
@@ -33,6 +34,11 @@ const fin = (v: number, fallback = 0) => (Number.isFinite(v) ? v : fallback);
  * group of 5 fields, alternating direction. Anchors: short lines from the inner standard to the wall at the first and
  * last frame and every second frame between, on every second level (and the top level). A ground quad covers
  * everything with a 100 cm margin. Building wall quads, opening lines and all scaffold elements carry wallId.
+ *
+ * Skew corners (planCorners): at 'adjustable' / 'round' corners the wedge between the two run ends is drawn per level
+ * (CornerInfo.levels) as a 'deck' quad without fieldLength (cornerKey set), with a toeboard quad and guardrail lines
+ * (+50 / +100) along its outer edge (incoming run's outer end corner → outgoing run's outer start corner). At 'acute',
+ * 'uncovered' and 'innerSkew' corners the wedge stays empty (the run ends get end guardrails instead, needsEndGuard).
  */
 export function buildModel3D(outline: Outline, plan: Plan, config: ScaffoldConfig, params: HeightParams = DEFAULT_HEIGHT_PARAMS): Model3D {
   const quads: Quad3[] = [];
@@ -137,6 +143,20 @@ export function buildModel3D(outline: Outline, plan: Plan, config: ScaffoldConfi
           if (i % 2 === 0 || i === t.length - 1) line('anchor', P(ti, inner, z), P(ti, 0, z), { wallId, level });
         });
       }
+    }
+  }
+
+  // --- corner decks in the wedge of skew corners ---
+  for (const c of planCorners(plan, config)) {
+    if ((c.class !== 'adjustable' && c.class !== 'round') || !c.wedge || c.wedge.length !== 4) continue;
+    const [ai, ao, bo, bi] = c.wedge;
+    const L = Math.min(MAX_LEVELS, c.levels ?? 1);
+    const cornerKey = c.key;
+    for (let k = 1; k <= L; k++) {
+      const z = deckHeight(k, params);
+      quad('deck', [v3(ai, z), v3(ao, z), v3(bo, z), v3(bi, z)], { level: k, cornerKey });
+      quad('toeboard', [v3(ao, z), v3(bo, z), v3(bo, z + TOEBOARD), v3(ao, z + TOEBOARD)], { level: k, cornerKey });
+      for (const r of [railHeight / 2, railHeight]) line('guardrail', v3(ao, z + r), v3(bo, z + r), { level: k, cornerKey });
     }
   }
 

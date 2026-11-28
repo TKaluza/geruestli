@@ -2,9 +2,12 @@
 
 <script lang="ts">
   /**
-   * Tap targets at the scaffold corners (inside an <svg>): a small disc with a bar along the through run. Tapping
-   * flips which run passes through. Sizes are given in screen px and scaled by `u` (drawing units per px).
+   * Markers at the scaffold corners (inside an <svg>). Right corners: a tappable disc with a bar along the through run;
+   * tapping flips which run passes through. Mitre (skew) corners: a status disc only (not tappable), coloured by
+   * severity: warn = warning colour with "!", covered by a corner deck = corner-deck colour. Sizes are given in screen px
+   * and scaled by `u` (drawing units per px).
    */
+  import { CORNER_DECK_COLOR } from './colors';
   import type { CornerMarker } from './corners';
 
   interface Props {
@@ -37,22 +40,41 @@
 </script>
 
 {#each markers as m, i (m.key)}
-  {@const bx = m.dir.x * 6 * u}
-  {@const by = m.dir.y * 6 * u}
-  <g
-    class="cm"
-    class:flipped={m.flipped}
-    role="button"
-    tabindex="0"
-    aria-label={m.label}
-    onclick={(e) => { e.stopPropagation(); onflip(m.key); }}
-    onkeydown={(e) => key(e, m.key)}
-  >
-    <title>{m.label}</title>
-    <circle class="hit" cx={m.pos.x} cy={m.pos.y} r={hitR[i] * u} />
-    <circle class="disc" cx={m.pos.x} cy={m.pos.y} r={9.5 * u} stroke-width={2.2 * u} />
-    <line class="bar" x1={m.pos.x - bx} y1={m.pos.y - by} x2={m.pos.x + bx} y2={m.pos.y + by} stroke-width={3 * u} />
-  </g>
+  {#if m.mitre}
+    <g class="cm mitre" class:warn={m.severity === 'warn'} class:covered={m.covered} role="img" aria-label={m.label}>
+      <title>{m.label}</title>
+      <circle
+        class="disc"
+        cx={m.pos.x}
+        cy={m.pos.y}
+        r={9.5 * u}
+        stroke-width={2.2 * u}
+        style:fill={m.covered && m.severity !== 'warn' ? CORNER_DECK_COLOR : undefined}
+      />
+      {#if m.severity === 'warn'}
+        <text class="glyph" x={m.pos.x} y={m.pos.y} font-size={14 * u}>!</text>
+      {:else if m.covered}
+        <rect class="deck" x={m.pos.x - 4 * u} y={m.pos.y - 4 * u} width={8 * u} height={8 * u} />
+      {/if}
+    </g>
+  {:else}
+    {@const bx = m.dir.x * 6 * u}
+    {@const by = m.dir.y * 6 * u}
+    <g
+      class="cm"
+      class:flipped={m.flipped}
+      role="button"
+      tabindex="0"
+      aria-label={m.label}
+      onclick={(e) => { e.stopPropagation(); onflip(m.key); }}
+      onkeydown={(e) => key(e, m.key)}
+    >
+      <title>{m.label}</title>
+      <circle class="hit" cx={m.pos.x} cy={m.pos.y} r={hitR[i] * u} />
+      <circle class="disc" cx={m.pos.x} cy={m.pos.y} r={9.5 * u} stroke-width={2.2 * u} />
+      <line class="bar" x1={m.pos.x - bx} y1={m.pos.y - by} x2={m.pos.x + bx} y2={m.pos.y + by} stroke-width={3 * u} />
+    </g>
+  {/if}
 {/each}
 
 <style>
@@ -63,4 +85,15 @@
   .flipped .disc { fill: var(--accent); stroke: var(--surface); }
   .flipped .bar { stroke: var(--surface); }
   .cm:focus-visible .disc { stroke: var(--text); stroke-width: 3px; }
+  .mitre { cursor: default; pointer-events: none; }
+  .mitre .disc { stroke: var(--muted); }
+  .mitre.covered .disc { stroke: var(--surface); }
+  .mitre.warn .disc { fill: var(--warn); stroke: var(--surface); }
+  .glyph {
+    fill: var(--surface);
+    font-weight: 900;
+    text-anchor: middle;
+    dominant-baseline: central;
+  }
+  .deck { fill: none; stroke: #fff; stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
 </style>

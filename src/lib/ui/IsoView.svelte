@@ -4,8 +4,8 @@
    * and a rotation, so a real 3D renderer can replace it later.
    */
   import type { Model3D } from '../domain/model3d';
-  import { fieldColor } from './colors';
-  import { buildScene, darken, isoLegend, maxLevel, mergePaths, normRotation, type Rotation } from './isoGeometry';
+  import { CORNER_DECK_COLOR, fieldColor } from './colors';
+  import { buildScene, darken, isoCornerDecks, isoLegend, maxLevel, mergePaths, normRotation, type Rotation } from './isoGeometry';
   import { levelsText } from './levels';
 
   interface Props {
@@ -18,16 +18,20 @@
   const scene = $derived(buildScene(model, rotation));
   const paths = $derived(mergePaths(scene.items));
   const legend = $derived(isoLegend(model));
+  const cornerDecks = $derived(isoCornerDecks(model));
   const levels = $derived(maxLevel(model));
   const top = $derived(Math.round(model.max.z));
   const hasOpenings = $derived(model.lines.some((l) => l.kind === 'opening'));
 
-  function fill(kind: string, fieldLength?: number): string | undefined {
+  function fill(kind: string, fieldLength?: number, corner?: boolean): string | undefined {
+    if (corner && kind === 'deck') return CORNER_DECK_COLOR;
+    if (corner && kind === 'toeboard') return darken(CORNER_DECK_COLOR, 0.3);
     if (kind === 'deck' && fieldLength !== undefined) return fieldColor(fieldLength);
     if (kind === 'toeboard' && fieldLength !== undefined) return darken(fieldColor(fieldLength), 0.3);
     return undefined;
   }
-  function stroke(kind: string, fieldLength?: number): string | undefined {
+  function stroke(kind: string, fieldLength?: number, corner?: boolean): string | undefined {
+    if (corner && (kind === 'deck' || kind === 'toeboard')) return darken(CORNER_DECK_COLOR, 0.45);
     if ((kind === 'deck' || kind === 'toeboard') && fieldLength !== undefined) return darken(fieldColor(fieldLength), 0.45);
     return undefined;
   }
@@ -47,14 +51,14 @@
         <path
           class={`k-${p.kind}${p.shade !== undefined ? ` s${p.shade}` : ''}`}
           d={p.d}
-          fill={fill(p.kind, p.fieldLength)}
-          stroke={stroke(p.kind, p.fieldLength)}
+          fill={fill(p.kind, p.fieldLength, p.corner)}
+          stroke={stroke(p.kind, p.fieldLength, p.corner)}
         />
       {/each}
     </svg>
   </div>
   <figcaption>
-    {#if legend.length > 0}
+    {#if legend.length > 0 || cornerDecks > 0}
       <ul class="legend">
         {#each legend as l (l.length)}
           <li>
@@ -63,6 +67,13 @@
             <span class="count">×{l.count}</span>
           </li>
         {/each}
+        {#if cornerDecks > 0}
+          <li>
+            <span class="swatch" style:background={CORNER_DECK_COLOR}></span>
+            <span>Eckboden</span>
+            <span class="count">×{cornerDecks}</span>
+          </li>
+        {/if}
       </ul>
     {/if}
     <p class="note">

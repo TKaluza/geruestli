@@ -86,6 +86,7 @@
 
   /** Compact size for the narrow name column: "307 × 32", "307 cm", "73 cm". */
   function shortSize(p: PartType): string {
+    if (p.kind === 'cornerDeck') return ''; // length is only a working id, see partSize
     if (p.length !== undefined && p.width !== undefined) return `${p.length} × ${p.width}`;
     if (p.length !== undefined) return `${p.length} cm`;
     if (p.width !== undefined) return `${p.width} cm`;

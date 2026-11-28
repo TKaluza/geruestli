@@ -83,13 +83,30 @@ export interface ScaffoldConfig {
   selectionMode?: 'fewFields' | 'minOverhang';
 }
 
-/** Role of a run end at a corner: free end, run passing the corner ("durchlaufend"), run abutting the other ("anstossend"). */
-export type EndRole = 'free' | 'through' | 'abut';
+/**
+ * Role of a run end at a corner: free end, run passing the corner ("durchlaufend"), run abutting the other
+ * ("anstossend"), or 'mitre': at a skew corner both runs end (square to their own direction) at the intersection of
+ * their deck edges, neither passes through; the wedge between them is closed by a corner deck or stays open.
+ */
+export type EndRole = 'free' | 'through' | 'abut' | 'mitre';
+
+/**
+ * Classification of a corner by the building angle α (degrees, α = 180° − turn angle; recherche
+ * e-schraegwinklige-ecken.md, sections 1–2):
+ * - 'right': α ≈ 90° (±RIGHT_ANGLE_TOLERANCE), one run passes through, the other abuts;
+ * - 'adjustable': outer corner 90° < α <= 135°, verstellbarer Eckboden 3819.000 between both run ends;
+ * - 'uncovered': outer corner 135° < α < 150°, no corner deck covers it (same geometry as 'adjustable');
+ * - 'round': outer corner 150° <= α <= 170°, Rundrüstungsboden 3868.000 (bend up to 30°);
+ * - 'inline': α > 170°, straight butt joint (both 'abut', no extension);
+ * - 'acute': outer corner α < 90°, no system solution documented ("Sonderlösung");
+ * - 'innerSkew': inner corner with α != 90°, both runs end at the intersection of the outer deck edges.
+ */
+export type CornerClass = 'right' | 'adjustable' | 'uncovered' | 'round' | 'inline' | 'acute' | 'innerSkew';
 
 /**
  * Corner situation at a run end: 'free' (open end, neighbour without scaffold, scaffold changes sides, or a sharp
- * corner > 135° turn), 'outer' / 'inner' corner, 'inline' (nearly collinear continuation, turn <= 20°; the two runs
- * meet end to end, both ends 'abut').
+ * hairpin corner > 150° turn, i.e. α < 30°), 'outer' / 'inner' corner, 'inline' (nearly collinear continuation,
+ * turn < 10°, i.e. α > 170°; the two runs meet end to end, both ends 'abut').
  */
 export type EndCorner = 'free' | 'outer' | 'inner' | 'inline';
 
@@ -103,6 +120,8 @@ export interface CornerEnd {
   cornerKey?: CornerKey;
   /** Id of the neighbouring wall at this end (absent at free ends). */
   neighborId?: string;
+  /** Corner class (absent at free ends and for rules/contexts without classification). */
+  cornerClass?: CornerClass;
 }
 
 /** Corner situation of both ends of a wall (passed to a CornerRule). */
@@ -114,6 +133,10 @@ export interface RunEnd extends CornerEnd {
   extension: Cm;
   /** Largest gap tolerated at this end (cm); 0 at ends that may overhang (free ends, through ends at outer corners). */
   maxGap: Cm;
+  /** Wall gap d used for this end (set by cornerRule at corner ends; lets planCorners rebuild the corner geometry). */
+  wallGap?: Cm;
+  /** Deck width b used for this end (set by cornerRule at corner ends). */
+  deckWidth?: Cm;
 }
 
 /**
@@ -195,4 +218,41 @@ export interface CornerInfo {
   abut: string;
   /** Wall id the default rule would let run through (longer wall, tie → smaller index). */
   defaultThrough: string;
+  /**
+   * Corner class (see CornerClass). At mitre corners (every class except 'right') no run passes through: `through` is
+   * then just defaultThrough, `abut` the other wall, and the roles cannot be flipped (switchable false).
+   */
+  class?: CornerClass;
+  /** Building angle α in degrees (180 − turn angle), rounded to whole degrees. Note: `angle` stays the turn angle. */
+  alpha?: number;
+  /** True if Outline/ScaffoldConfig.cornerThrough has an effect here (only 'right' corners). */
+  switchable?: boolean;
+  /** Decked levels at this corner: the smaller level count of the two runs (corner decks per corner = levels). */
+  levels?: number;
+  /**
+   * Mitre corners: plan-view polygon of the wedge between the two run ends (selected solutions): [incoming run end
+   * inner corner, incoming run end outer corner, outgoing run start outer corner, outgoing run start inner corner].
+   * Holds the corner deck ('adjustable' / 'round') or is the open gap. Absent at 'right' corners.
+   */
+  wedge?: Point[];
+  /** Component part id of the corner deck ('adjustable' → 3819.000, 'round' → 3868.000), else absent. */
+  part?: string;
+  /** Short German notes / warnings for this corner (empty when nothing to say). */
+  warnings?: string[];
+  /** 'warn' if any warning needs action, 'info' for notes only, 'ok' otherwise. */
+  severity?: 'ok' | 'info' | 'warn';
+  /**
+   * Outer mitre corners: distance (cm, 1 decimal) from the intersection of the inner deck edges to the building
+   * corner, d / sin(α/2) (facade gap in the tip, BauAV Art. 57 Abs. 3: <= 30 cm).
+   */
+  facadeGap?: number;
+}
+
+/** One corner note / warning of a plan (see planWarnings). */
+export interface PlanWarning {
+  cornerKey: CornerKey;
+  /** [incoming wall id, outgoing wall id]. */
+  walls: [string, string];
+  severity: 'info' | 'warn';
+  text: string;
 }

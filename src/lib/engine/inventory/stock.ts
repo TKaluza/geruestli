@@ -29,7 +29,7 @@ function syntheticPart(partId: string, config: ScaffoldConfig): PartType {
  * The default bom is activeBom(inventory) (componentBom in 'components' mode).
  * In 'components' mode the limited parts listed are the component parts of the config's system (width-dependent
  * kinds only for the config's deck width; field parts are not listed unless demanded), sorted by kind
- * (frame, guardrailPost, baseJack, deck, guardrail, toeboard, endGuardrail, endToeboard, diagonal, anchor), then
+ * (frame, guardrailPost, baseJack, deck, guardrail, toeboard, endGuardrail, endToeboard, cornerDeck, diagonal, anchor), then
  * length descending. In 'fields' mode only field parts are listed as limited (as before).
  */
 export function checkStock(plan: Plan, config: ScaffoldConfig, inventory: Inventory, bom: BomRule = activeBom(inventory)): StockCheck {

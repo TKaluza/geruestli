@@ -2,9 +2,10 @@
 import type { BomRule, Inventory, PartDemand, PartKind } from '../../domain/inventory';
 import type { Cm, WallPlan } from '../../domain/types';
 import { DEFAULT_HEIGHT_PARAMS, MAX_LEVELS } from '../height';
+import { planCorners } from '../corners';
 import { needsEndGuard } from '../rules';
 import { simpleBom } from './bom';
-import { DECK_BOARD_WIDTH, MIN_DIAGONAL_FIELD, componentPartId, decksPerField, partKey } from './catalog';
+import { DECK_BOARD_WIDTH, MIN_DIAGONAL_FIELD, componentPartId, cornerDeckLength, decksPerField, partKey } from './catalog';
 import { syncComponentParts } from './model';
 
 /** Levels of a wall plan (absent/invalid = 1, capped). */
@@ -23,8 +24,11 @@ export function endGuardCount(wp: WallPlan): number {
  *  decks (kind 'deck', length = field length, width 32): per field per level 2 for deck width 73, 3 for 109 (generally round(deckWidth/36));
  *  guardrails (kind 'guardrail', length = field length): 2 per field per level;  toeboards (length = field length): 1 per field per level;
  *  guardrail posts for the top level (kind 'guardrailPost', width = deck width): n+1 per run;
- *  end guardrail + end toeboard (width = deck width): 1 each per level per run end that needs a "Stirnseite" (needsEndGuard: free ends
- *  and through ends at outer corners; not abutting ends, inner-corner through ends or inline joints; ends without corner info count as free);
+ *  end guardrail + end toeboard (width = deck width): 1 each per level per run end that needs a "Stirnseite" (needsEndGuard: free ends,
+ *  through ends at outer corners and mitre ends at 'acute' / 'uncovered' / 'innerSkew' corners; not abutting ends, inner-corner through
+ *  ends, inline joints or mitre ends at 'adjustable' / 'round' corners; ends without corner info count as free);
+ *  corner decks (kind 'cornerDeck', from planCorners): per corner of class 'adjustable' 1 Eckboden verstellbar 3819.000 (length 61), per
+ *  'round' corner 1 Rundrüstungsboden 3868.000, each per level (levels = smaller level count of the two runs); none at other classes;
  *  diagonals (kind 'diagonal', length = the field length it sits in; only fields >= 157): ceil(n/5) per level, placed in the longest fields;
  *  anchors (kind 'anchor'): estimate ceil(run length × levels × levelHeight / 250000) per run (1 per 25 m², Suva rule of thumb), at least 2.
  *  Demands are aggregated per part id; parts are matched in the inventory by system/kind/length/width, else the stable generated id is used.
@@ -65,6 +69,10 @@ export const componentBom: BomRule = (plan, config, inventory) => {
     const runLength = sol.fields.reduce((s, f) => s + f, 0);
     add('anchor', Math.max(2, Math.ceil((runLength * L * DEFAULT_HEIGHT_PARAMS.levelHeight) / 250000)));
   }
+  for (const c of planCorners(plan, config)) {
+    if (c.class !== 'adjustable' && c.class !== 'round') continue;
+    add('cornerDeck', c.levels ?? 1, cornerDeckLength(c.class));
+  }
   return [...counts.entries()].map(([partId, count]): PartDemand => ({ partId, count }));
 };
 
@@ -73,7 +81,7 @@ export function activeBom(inventory: Inventory): BomRule {
   return inventory.mode === 'components' ? componentBom : simpleBom;
 }
 
-/** Returns the inventory with component parts ensured for every system (frames, base jack, decks 32 per field length, guardrails and toeboards per field length, guardrail posts, end guardrails, end toeboards per deck width, diagonals per field length >= 157, anchor), unlimited by default, existing stock kept; field parts stay. Stable ids `${systemId}:${kind}:${length ?? ''}x${width ?? ''}`. Standard system parts get Layher Blitz article numbers where known.
+/** Returns the inventory with component parts ensured for every system (frames, base jack, decks 32 per field length, guardrails and toeboards per field length, guardrail posts, end guardrails, end toeboards per deck width, corner decks 3819.000 / 3868.000, diagonals per field length >= 157, anchor), unlimited by default, existing stock kept; field parts stay. Stable ids `${systemId}:${kind}:${length ?? ''}x${width ?? ''}`. Standard system parts get Layher Blitz article numbers where known.
  *  Only adds (parts are matched by system/kind/length/width, so differently named existing parts count); returns the input object when nothing is missing. */
 export function ensureComponentParts(inventory: Inventory): Inventory {
   return inventory.systems.reduce((inv, system) => syncComponentParts(inv, system, false), inventory);

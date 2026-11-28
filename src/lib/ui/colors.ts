@@ -20,3 +20,6 @@ export function fieldColor(length: Cm): string {
   const idx = Math.abs(Math.round(length)) % FALLBACK.length;
   return FALLBACK[idx];
 }
+
+/** Colour of corner decks (Eckboden / Rundrüstungsboden) in plan and iso view; distinct from all field colours. */
+export const CORNER_DECK_COLOR = '#8a7448';

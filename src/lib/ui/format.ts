@@ -54,9 +54,18 @@ export function requirementText(req: RunRequirement): string {
   return `Soll ${req.nominalLength} cm (${range})`;
 }
 
-/** Short German text of an end role: "läuft durch", "stösst an", "frei". */
+/**
+ * Short German text of an end role: "läuft durch", "stösst an", "frei". Mitre ends (skew corners) depend on the corner
+ * class: "endet am Eckboden" / "endet am Rundrüstungsboden" where a corner deck closes the wedge, else
+ * "endet schräg (offen)".
+ */
 export function endRoleText(end: RunEnd | undefined): string {
   if (!end || end.role === 'free') return 'frei';
+  if (end.role === 'mitre') {
+    if (end.cornerClass === 'adjustable') return 'endet am Eckboden';
+    if (end.cornerClass === 'round') return 'endet am Rundrüstungsboden';
+    return 'endet schräg (offen)';
+  }
   if (end.role === 'through') return 'läuft durch';
   return end.corner === 'inline' ? 'stösst an (gerade)' : 'stösst an';
 }

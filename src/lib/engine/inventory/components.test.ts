@@ -55,8 +55,9 @@ describe('component parts and stock mode', () => {
   it('ensureComponentParts: idempotent, keeps stock and field parts, covers further systems', () => {
     const inv = ensureComponentParts(defaultInventory());
     expect(inv.parts.filter((p) => p.kind === 'field')).toHaveLength(12);
-    // 2 frames, 2 posts, 1 jack, 6 decks, 6 guardrails, 6 toeboards, 2 end guardrails, 2 end toeboards, 4 diagonals, 1 anchor
-    expect(inv.parts.filter((p) => p.kind !== 'field')).toHaveLength(32);
+    // 2 frames, 2 posts, 1 jack, 6 decks, 6 guardrails, 6 toeboards, 2 end guardrails, 2 end toeboards, 2 corner decks,
+    // 4 diagonals, 1 anchor
+    expect(inv.parts.filter((p) => p.kind !== 'field')).toHaveLength(34);
     expect(inv.parts.find((p) => p.id === id('frame', undefined, 73))).toMatchObject({ articleNo: '1773.200', width: 73, height: 200 });
     expect(inv.parts.find((p) => p.id === id('deck', 307, 32))).toMatchObject({ articleNo: '3883.307', length: 307, width: 32 });
     expect(inv.parts.find((p) => p.id === id('anchor'))!.articleNo).toBeUndefined();
@@ -68,7 +69,7 @@ describe('component parts and stock mode', () => {
     expect(two.stock.find((e) => e.partId === id('frame', undefined, 73))!.count).toBe(7);
     // addSystem already syncs once the inventory has component parts
     expect(addSystem(limited, 'Zweit')).toEqual(two);
-    expect(two.parts.filter((p) => p.systemId === 'sys2' && p.kind !== 'field')).toHaveLength(32);
+    expect(two.parts.filter((p) => p.systemId === 'sys2' && p.kind !== 'field')).toHaveLength(34);
     expect(two.parts.find((p) => p.id === 'sys2:frame:x73')!.articleNo).toBeUndefined();
   });
 

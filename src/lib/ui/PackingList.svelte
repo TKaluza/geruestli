@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { StockCheck } from '../domain/inventory';
   import type { PackingItem } from '../domain/types';
-  import { fieldColor } from './colors';
+  import { CORNER_DECK_COLOR, fieldColor } from './colors';
+  import type { CornerDeckItem } from './corners';
   import { KIND_LABEL, groupByKind, hasLimitedStock, partSize } from './stock';
 
   interface Props {
@@ -12,8 +13,10 @@
     mode?: 'fields' | 'components';
     /** Levels note for the field list, e.g. "Felder pro Lage; 3 Lagen". */
     levelsNote?: string | null;
+    /** Corner decks at skew corners; listed below the fields in 'fields' mode (components mode has them in `stock`). */
+    cornerDecks?: CornerDeckItem[];
   }
-  let { items, stock = null, mode = 'fields', levelsNote = null }: Props = $props();
+  let { items, stock = null, mode = 'fields', levelsNote = null, cornerDecks = [] }: Props = $props();
 
   const compLines = $derived(stock ? stock.lines.filter((l) => l.part.kind !== 'field' && (l.needed > 0 || l.missing > 0)) : []);
   const compGroups = $derived(groupByKind(compLines, (l) => l.part, false));
@@ -100,8 +103,8 @@
       </tfoot>
     </table>
     <p class="foot">
-      Alle Lagen zusammen. Verankerungen sind geschätzt (etwa 1 pro 25 m²). Ecken sind noch nicht berücksichtigt:
-      Stirngeländer und Stirnbretter werden an jedem Wandende gezählt.
+      Alle Lagen zusammen. Verankerungen sind geschätzt (etwa 1 pro 25 m²). Stirngeländer und Stirnbordbretter an freien
+      Enden, an durchlaufenden Aussenecken und an offenen schrägen Ecken; Eckböden 1 pro Ecke und Lage.
     </p>
   {/if}
 {:else if items.length === 0}
@@ -168,6 +171,29 @@
     </tfoot>
   </table>
 {/if}
+{#if mode !== 'components' && items.length > 0 && cornerDecks.length > 0}
+  <table class="cdecks">
+    <thead>
+      <tr>
+        <th scope="col">Zusätzlich an schrägen Ecken</th>
+        <th scope="col" class="num">Anzahl</th>
+      </tr>
+    </thead>
+    <tbody>
+      {#each cornerDecks as d (d.cls)}
+        <tr>
+          <td>
+            <span class="swatch" style:background={CORNER_DECK_COLOR}></span>
+            <span class="pname">{d.name}</span>
+            <span class="art">Art.-Nr. {d.articleNo}</span>
+          </td>
+          <td class="num">{d.count}</td>
+        </tr>
+      {/each}
+    </tbody>
+  </table>
+  <p class="foot">Eckböden: 1 pro Ecke und Lage (alle Lagen zusammen), nicht in den Feldern enthalten.</p>
+{/if}
 {#if mode !== 'components' && items.length > 0 && levelsNote}
   <p class="foot">{levelsNote}. Für Einzelteile über alle Lagen im Lager «Einzelteile zählen» wählen.</p>
 {/if}
@@ -215,6 +241,9 @@
   .comp td { vertical-align: top; }
   .pname { font-weight: 600; overflow-wrap: anywhere; }
   .comp .w { display: block; }
+  .cdecks { margin-top: 1rem; }
+  .cdecks td { vertical-align: top; }
+  .cdecks .art { margin-left: 1.25rem; }
   .art { display: block; color: var(--muted); font-size: 0.78rem; font-variant-numeric: tabular-nums; }
   .foot { margin: 0.5rem 0 0; font-size: 0.85rem; color: var(--muted); }
 </style>

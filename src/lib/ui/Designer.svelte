@@ -12,14 +12,19 @@
     openingCheck,
     packingList,
     planCorners,
+    planWarnings,
     removeLastWall,
     sketchToOutline,
     solveSketch,
   } from '../engine/index';
   import { errorMessage } from './format';
   import { applySelections, defaultSelections, dropSelections } from './planUtil';
-  import { flipCorner, isFlipped, pruneByWallCount, type CornerOverrides } from './corners';
+  import {
+    cornerDeckItems, cornerNumbers, cornerWedges, flipCorner, isFlipped, isMitreCorner, pruneByWallCount, warningItems,
+    type CornerOverrides, type WarningItem,
+  } from './corners';
   import CornerPanel from './CornerPanel.svelte';
+  import CornerWarnings from './CornerWarnings.svelte';
   import { stockInfo, stockMode, type StockInfo } from './stock';
   import type { Model3D } from '../domain/model3d';
   import { configHeight, levelsNote } from './levels';
@@ -139,13 +144,36 @@
   const corners = $derived.by((): CornerInfo[] => {
     if (planResult.kind !== 'ok') return [];
     try {
-      return planCorners(planResult.plan);
+      return planCorners(planResult.plan, { ...config });
+    } catch {
+      return [];
+    }
+  });
+  /** Corner numbers = the designer's corner point labels (E1, …) at the building corners. */
+  const numbers = $derived.by(() => {
+    if (planResult.kind !== 'ok') return {};
+    const shift = planResult.shift;
+    return cornerNumbers(corners, (p) => {
+      const x = p.x + shift.x;
+      const y = p.y + shift.y;
+      for (const pt of sketch.points) {
+        const q = pos[pt.id];
+        if (q && Math.abs(Math.round(q.x) - x) <= 1 && Math.abs(Math.round(q.y) - y) <= 1) return E.pointLabel(sketch, pt.id);
+      }
+      return null;
+    });
+  });
+  const warnings = $derived.by((): WarningItem[] => {
+    if (planResult.kind !== 'ok') return [];
+    try {
+      return warningItems(planWarnings(planResult.plan, { ...config }), numbers);
     } catch {
       return [];
     }
   });
 
   function flip(c: CornerInfo) {
+    if (isMitreCorner(c)) return; // both runs end at skew corners: nothing to flip
     oncorners(flipCorner(cornerOverrides, c, corners.map((k) => k.key)));
     onselections(dropSelections(selections, c.walls));
   }
@@ -184,7 +212,9 @@
     if (planResult.kind !== 'ok') return { fields: [], corners: [], shift: { x: 0, y: 0 } };
     try {
       const f = scaffoldFields(planResult.plan, config);
-      return { fields: f.fields, corners: f.corners, shift: planResult.shift };
+      // Wedge points of skew corners count for the drawing's bounding box too.
+      const wedgePts = cornerWedges(corners).flatMap((w) => w.pts);
+      return { fields: f.fields, corners: [...f.corners, ...wedgePts], shift: planResult.shift };
     } catch {
       return { fields: [], corners: [], shift: { x: 0, y: 0 } };
     }
@@ -271,7 +301,7 @@
         {highlightId}
         ontap={tap}
         onbackground={() => { selection = []; highlightId = null; }}
-        corners={planResult.kind === 'ok' ? { plan: planResult.plan, corners, config } : null}
+        corners={planResult.kind === 'ok' ? { plan: planResult.plan, corners, config, numbers } : null}
         onflip={flipKey}
       />
       <p class="legend">
@@ -279,12 +309,14 @@
         <span class="sw free"></span> bewegliche Ecke
         <span class="sw diag"></span> Diagonale
         <span class="sw warn"></span> Abweichung ≥ {warnCm} cm
-        {#if corners.length > 0}<span class="sw corner"></span> Ecke tauschen{/if}
+        {#if corners.some((c) => !isMitreCorner(c))}<span class="sw corner"></span> Ecke tauschen{/if}
+        {#if corners.some((c) => c.class === 'adjustable' || c.class === 'round')}<span class="sw cdeck"></span> Eckboden{/if}
+        {#if corners.some((c) => isMitreCorner(c) && c.class !== 'adjustable' && c.class !== 'round')}<span class="sw open"></span> Ecke offen{/if}
       </p>
       <p class="hint">Ecke oder Wand antippen zum Bearbeiten. Zwei Ecken antippen für ein Diagonalmass, Ecke + Wand für einen Abstand.</p>
         {/snippet}
       </SketchViews>
-      <CornerPanel {corners} onflip={flip} onreset={resetCorners} />
+      <CornerPanel {corners} {numbers} onflip={flip} onreset={resetCorners} />
     </section>
 
     <section>
@@ -314,6 +346,7 @@
       </div>
     {/if}
     <StockBanner info={stock.info} error={stock.error} {onlager} />
+    <CornerWarnings items={warnings} />
     <section>
       <h2>Wände</h2>
       {#if planResult.plan.walls.length === 0}
@@ -335,6 +368,7 @@
         stock={stock.info?.check}
         mode={stockMode(inventory)}
         levelsNote={levelsNote(planResult.plan)}
+        cornerDecks={cornerDeckItems(corners)}
       />
     </section>
   {:else if planResult.kind === 'error'}
@@ -400,6 +434,8 @@
   .sw.free { background: var(--free); border-radius: 50%; width: 0.75rem; height: 0.75rem; }
   .sw.diag { height: 0; border-top: 2px dashed var(--ok); }
   .sw.warn { height: 0; border-top: 3px solid var(--danger); }
+  .sw.cdeck { background: repeating-linear-gradient(45deg, var(--corner-deck) 0 3px, color-mix(in srgb, var(--corner-deck) 50%, #fff) 3px 5px); }
+  .sw.open { border: 2px dashed var(--warn); background: var(--warn-soft); }
   .sw.corner { width: 0.85rem; height: 0.85rem; border: 2px solid var(--accent); border-radius: 50%; background: var(--surface); }
   .hint { margin: 0.3rem 0 0; font-size: 0.86rem; color: var(--muted); }
   .error {

@@ -10,10 +10,13 @@
  */
 import type { Cm, Plan, ScaffoldConfig, ScaffoldSystem } from './types';
 
-/** Kind of stock part. 'field' = whole bay (mode 'fields'); the others are real components (mode 'components'). */
+/**
+ * Kind of stock part. 'field' = whole bay (mode 'fields'); the others are real components (mode 'components').
+ * 'cornerDeck' = corner deck at skew outer corners (Eckboden verstellbar 3819.000, Rundrüstungsboden 3868.000).
+ */
 export type PartKind =
   | 'field' | 'frame' | 'deck' | 'guardrail' | 'toeboard' | 'diagonal' | 'baseJack' | 'anchor'
-  | 'guardrailPost' | 'endGuardrail' | 'endToeboard';
+  | 'guardrailPost' | 'endGuardrail' | 'endToeboard' | 'cornerDeck';
 
 /** A part type that can be held in stock, belonging to one scaffold system. */
 export interface PartType {

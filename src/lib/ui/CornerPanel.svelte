@@ -1,19 +1,24 @@
 <script lang="ts">
   /**
    * Compact list of the scaffold corners below the top view: which run passes through, a swap button per corner and
-   * a reset for corners that deviate from the default (longer wall runs through).
+   * a reset for corners that deviate from the default (longer wall runs through). Skew (mitre) corners cannot be
+   * swapped: they show their status (corner deck or open, with the building angle) instead of a button.
    */
   import type { CornerInfo } from '../domain/types';
-  import { cornerKindText, cornerLabel, isFlipped, throughText } from './corners';
+  import { cornerKindText, cornerName, cornerSeverity, cornerStatusText, isFlipped, isMitreCorner, type CornerNumbers } from './corners';
 
   interface Props {
     corners: CornerInfo[];
+    /** Corner numbers (E1, …) as in the drawing. */
+    numbers?: CornerNumbers;
     onflip: (corner: CornerInfo) => void;
     onreset: () => void;
   }
-  let { corners, onflip, onreset }: Props = $props();
+  let { corners, numbers, onflip, onreset }: Props = $props();
 
-  const changed = $derived(corners.filter(isFlipped).length);
+  const changed = $derived(corners.filter((c) => !isMitreCorner(c) && isFlipped(c)).length);
+  const switchable = $derived(corners.filter((c) => !isMitreCorner(c)).length);
+  const warns = $derived(corners.filter((c) => cornerSeverity(c) === 'warn').length);
 </script>
 
 {#if corners.length > 0}
@@ -22,17 +27,24 @@
       <summary>
         <span class="t">Ecken ({corners.length})</span>
         {#if changed > 0}<span class="badge">{changed} geändert</span>{/if}
-        <span class="sub">Kreis an der Ecke antippen tauscht den durchlaufenden Zug</span>
+        {#if warns > 0}<span class="badge warn">! {warns} prüfen</span>{/if}
+        {#if switchable > 0}<span class="sub">Kreis an der Ecke antippen tauscht den durchlaufenden Zug</span>{/if}
       </summary>
       <ul>
         {#each corners as c (c.key)}
-          {@const flipped = isFlipped(c)}
-          <li class:flipped>
+          {@const mitre = isMitreCorner(c)}
+          {@const flipped = !mitre && isFlipped(c)}
+          {@const sev = cornerSeverity(c)}
+          <li class:flipped class:warn={sev === 'warn'}>
             <span class="what">
-              <span><strong>{cornerLabel(c)}</strong> · {cornerKindText(c)}</span>
-              <span class="thr">{throughText(c)}{flipped ? ' (geändert)' : ''}</span>
+              <span><strong>{cornerName(c, numbers)}</strong> · {cornerKindText(c)}</span>
+              <span class="thr">
+                {#if mitre && sev === 'warn'}<span class="ico" aria-hidden="true">!</span>{/if}{cornerStatusText(c)}{flipped ? ' (geändert)' : ''}
+              </span>
             </span>
-            <button type="button" class="btn small" onclick={() => onflip(c)} aria-label={`Ecke ${cornerLabel(c)} tauschen`}>⇄ Tauschen</button>
+            {#if !mitre}
+              <button type="button" class="btn small" onclick={() => onflip(c)} aria-label={`Ecke ${cornerName(c, numbers)} tauschen`}>⇄ Tauschen</button>
+            {/if}
           </li>
         {/each}
       </ul>
@@ -81,6 +93,22 @@
   .what { display: flex; flex-direction: column; min-width: 0; font-size: 0.92rem; }
   .thr { color: var(--muted); }
   li.flipped .thr { color: var(--accent); font-weight: 700; }
+  li.warn .thr { color: var(--warn); font-weight: 700; }
+  li { min-height: 2.75rem; }
+  .badge.warn { border-color: var(--warn); color: var(--warn); }
+  .ico {
+    display: inline-grid;
+    place-items: center;
+    width: 1.1rem;
+    height: 1.1rem;
+    margin-right: 0.3rem;
+    border-radius: 50%;
+    background: var(--warn);
+    color: var(--surface);
+    font-size: 0.8rem;
+    font-weight: 900;
+    vertical-align: 0.05rem;
+  }
   li .btn { flex: none; min-height: 2.75rem; }
   .reset { align-self: flex-start; min-height: 2.75rem; }
 </style>

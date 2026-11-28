@@ -1,5 +1,5 @@
 import type {
-  Cm, CornerContext, CornerEnd, CornerRule, RunEnd, RunRequirement, RunSolution, ScaffoldConfig, Wall,
+  Cm, CornerClass, CornerContext, CornerEnd, CornerRule, RunEnd, RunRequirement, RunSolution, ScaffoldConfig, Wall,
 } from '../domain/types';
 
 /**
@@ -27,27 +27,49 @@ export function endCanOverhang(end: CornerEnd | undefined): boolean {
   return !end || end.role === 'free' || (end.role === 'through' && end.corner === 'outer');
 }
 
+/** Mitre corner classes whose wedge is closed by a corner deck (no end face at the run ends). */
+const DECKED_MITRE: ReadonlySet<CornerClass> = new Set<CornerClass>(['adjustable', 'round']);
+
 /**
  * True if this run end needs an end guardrail + end toeboard ("Stirnseite"): free ends and through ends at outer
  * corners (the deck end there is an open edge beyond the abutting run). Not needed: abutting ends (their end face
  * joins the side of the through run, recherche: Layher Bild 76 "schliesst mit seiner Stirnseite seitlich an", Bild 81
  * "endet mit seiner Stirnseite am anderen"), through ends at inner corners (they face the cross wall at wallGap,
  * like the facade-side long edge, which has no guardrail either; BauAV Art. 57 Abs. 3: <= 30 cm) and inline joints.
+ * Mitre ends: none at 'adjustable' / 'round' corners (the corner deck joins the end frame; 3819.000 has an integrated
+ * toeboard), but one at 'acute', 'uncovered' and 'innerSkew' corners (and mitre ends without class): no system corner
+ * deck closes the wedge, so each run counts as separately closed and its end face is an open edge (BauAV Art. 22/23,
+ * recherche e-schraegwinklige-ecken.md section 1 "separat abgeschlossene Züge").
  * An absent end (rules without corner info) counts as free.
  */
 export function needsEndGuard(end: CornerEnd | undefined): boolean {
+  if (end?.role === 'mitre') return !(end.cornerClass && DECKED_MITRE.has(end.cornerClass));
   return !end || end.role === 'free' || (end.role === 'through' && end.corner === 'outer');
+}
+
+/**
+ * Exact (unrounded) nominal extension of a mitre end with equal wall gap d and deck width b on both runs (recherche
+ * e-schraegwinklige-ecken.md section 2, F(q,q) = q·cot(α/2)), α = building angle in degrees:
+ * outer corner +d·cot(α/2) (to the intersection of the inner deck edges, beyond the wall corner),
+ * inner corner −(d + b)·cot(α/2) (stops short, at the intersection of the outer deck edges).
+ * Examples (d 20): α 120° → 11.55, α 60° → 34.64.
+ */
+export function mitreExtension(corner: 'outer' | 'inner', alpha: number, d: Cm, b: Cm): number {
+  const c = 1 / Math.tan((alpha * Math.PI) / 360);
+  return corner === 'outer' ? d * c : -(d + b) * c;
 }
 
 /**
  * Nominal extension (cm) of a run end beyond its wall end. Right angle (t = tan 45° = 1):
  * outer through d + b, outer abut d, inner through −d, inner abut −(d + b) (recherche b-ecken.md, Bild 76:
- * abutting W + d_other, through W + d_other + b_other). Other angles θ (turn angle) are approximated by scaling
- * with t = tan(θ/2) (the miter of the offset deck edges); this is exact at 90°, tends to 0 for collinear walls and
- * may leave small overlaps or gaps in between. Free and inline ends: 0.
+ * abutting W + d_other, through W + d_other + b_other). Near-right angles θ (turn angle, 'right' class ±2°) are
+ * approximated by scaling with t = tan(θ/2). Mitre ends: mitreExtension rounded DOWN to whole cm (a mitre end may not
+ * reach beyond the deck edge intersection, else the two runs' decks overlap; e.g. 11.55 → 11, −46.19 → −47).
+ * Free and inline ends: 0.
  */
 function extensionOf(end: CornerEnd, d: Cm, b: Cm): Cm {
   if (end.corner !== 'outer' && end.corner !== 'inner') return 0;
+  if (end.role === 'mitre') return Math.floor(mitreExtension(end.corner, 180 - (end.angle ?? 90), d, b) + 1e-9) + 0;
   const t = Math.tan((((end.angle ?? 90) / 2) * Math.PI) / 180);
   const v = end.corner === 'outer'
     ? (end.role === 'through' ? d + b : d) * t
@@ -58,7 +80,7 @@ function extensionOf(end: CornerEnd, d: Cm, b: Cm): Cm {
 /**
  * Corner-aware rule (default of buildPlan / buildPlanWithStock). Per end (from `context`, absent = free):
  * extension = extensionOf(end) (see above), maxGap = config.cornerGapMax (default 10) at ends that may not be
- * longer than nominal (abut, inner through, inline), else 0.
+ * longer than nominal (abut, mitre, inner through, inline), else 0. Corner ends also carry wallGap / deckWidth.
  *   nominalLength = wall.length + start.extension + end.extension
  *   minLength     = nominalLength − start.maxGap − end.maxGap
  *   maxLength     = nominalLength + maxOverhang if some end may overhang (free, outer through), else nominalLength
@@ -75,7 +97,12 @@ export const cornerRule: CornerRule = (wall: Wall, config: ScaffoldConfig, conte
   const overhang = Math.max(0, fin(config.maxOverhang, 0));
   const mk = (e: CornerEnd | undefined): RunEnd => {
     const end = e ?? { corner: 'free', role: 'free' };
-    return { ...end, extension: extensionOf(end, d, b), maxGap: endCanOverhang(end) ? 0 : gap };
+    const out: RunEnd = { ...end, extension: extensionOf(end, d, b), maxGap: endCanOverhang(end) ? 0 : gap };
+    if (end.corner === 'outer' || end.corner === 'inner') {
+      out.wallGap = d;
+      out.deckWidth = b;
+    }
+    return out;
   };
   const start = mk(context?.start);
   const end = mk(context?.end);

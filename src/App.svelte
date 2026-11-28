@@ -3,9 +3,10 @@
   import type { Sketch as SketchData } from './lib/domain/sketch';
   import type { Inventory } from './lib/domain/inventory';
   import type { Model3D } from './lib/domain/model3d';
-  import { DEFAULT_CONFIG, buildModel3D, buildPlanWithStock, defaultInventory, emptySketch, packingList, planCorners, sketchFromOutline, templates } from './lib/engine/index';
-  import { flipCorner, type CornerOverrides } from './lib/ui/corners';
+  import { DEFAULT_CONFIG, buildModel3D, buildPlanWithStock, defaultInventory, emptySketch, packingList, planCorners, planWarnings, sketchFromOutline, templates } from './lib/engine/index';
+  import { cornerDeckItems, cornerNumbers, flipCorner, isMitreCorner, warningItems, type CornerOverrides, type WarningItem } from './lib/ui/corners';
   import CornerPanel from './lib/ui/CornerPanel.svelte';
+  import CornerWarnings from './lib/ui/CornerWarnings.svelte';
   import { errorMessage } from './lib/ui/format';
   import { normalizeConfig, stockInfo, stockMode, syncInventory, type StockInfo } from './lib/ui/stock';
   import { levelsNote } from './lib/ui/levels';
@@ -145,7 +146,28 @@
   const corners = $derived.by((): CornerInfo[] => {
     if (!basePlan.ok) return [];
     try {
-      return planCorners(basePlan.plan);
+      return planCorners(basePlan.plan, { ...cfg });
+    } catch {
+      return [];
+    }
+  });
+  /**
+   * Corners of the plan with the user's selections applied (wedges follow the selected solutions). Roles and classes
+   * are the same as in `corners`, which the flip actions use.
+   */
+  const shownCorners = $derived.by((): CornerInfo[] => {
+    if (!result.ok) return [];
+    try {
+      return planCorners(result.plan, { ...cfg });
+    } catch {
+      return [];
+    }
+  });
+  const numbers = $derived(cornerNumbers(shownCorners));
+  const warnings = $derived.by((): WarningItem[] => {
+    if (!result.ok) return [];
+    try {
+      return warningItems(planWarnings(result.plan, { ...cfg }), numbers);
     } catch {
       return [];
     }
@@ -200,6 +222,7 @@
 
   /** Swaps which run passes through the corner; the two walls get new solutions, so their choices are reset. */
   function flipTemplateCorner(c: CornerInfo) {
+    if (isMitreCorner(c)) return; // both runs end at skew corners: nothing to flip
     cornersTemplate = flipCorner(cornersTemplate, c, corners.map((k) => k.key));
     selections = dropSelections(selections, c.walls);
   }
@@ -305,10 +328,10 @@
       <h2>Skizze</h2>
       <SketchViews {view} onview={(v) => (view = v)} model={model3d}>
         {#snippet top()}
-          {#if result.ok}<Sketch outline={result.outline} plan={result.plan} config={cfg} {corners} onflip={flipTemplateKey} />{/if}
+          {#if result.ok}<Sketch outline={result.outline} plan={result.plan} config={cfg} corners={shownCorners} {numbers} onflip={flipTemplateKey} />{/if}
         {/snippet}
       </SketchViews>
-      <CornerPanel {corners} onflip={flipTemplateCorner} onreset={resetTemplateCorners} />
+      <CornerPanel corners={shownCorners} {numbers} onflip={flipTemplateCorner} onreset={resetTemplateCorners} />
       <button type="button" class="btn accent to-designer" onclick={editInDesigner}>✎ Im Designer bearbeiten</button>
       {#if convertError}
         <div class="error" role="alert"><strong>Umwandlung nicht möglich</strong><p>{convertError}</p></div>
@@ -316,6 +339,7 @@
     </section>
 
     <StockBanner info={stock.info} error={stock.error} onlager={openLager} />
+    <CornerWarnings items={warnings} />
 
     <section>
       <h2>Wände</h2>
@@ -335,6 +359,7 @@
         stock={stock.info?.check}
         mode={stockMode(inventory)}
         levelsNote={levelsNote(result.plan)}
+        cornerDecks={cornerDeckItems(shownCorners)}
       />
     </section>
   {:else}

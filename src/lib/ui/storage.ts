@@ -162,7 +162,7 @@ export function parseSketch(v: unknown): Sketch | null {
 
 const PART_KINDS: PartKind[] = [
   'field', 'frame', 'deck', 'guardrail', 'toeboard', 'diagonal', 'baseJack', 'anchor',
-  'guardrailPost', 'endGuardrail', 'endToeboard',
+  'guardrailPost', 'endGuardrail', 'endToeboard', 'cornerDeck',
 ];
 
 function cmList(v: unknown): number[] {

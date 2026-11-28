@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { CornerInfo, Plan, Point, ScaffoldConfig, Vec } from '../domain/types';
-  import { cornerMarkers } from './corners';
+  import { CORNER_DECK_COLOR } from './colors';
+  import { cornerMarkers, cornerWedges, type CornerNumbers } from './corners';
   import CornerMarkers from './CornerMarkers.svelte';
   import type { OpeningPosition, Sketch } from '../domain/sketch';
   import type { FieldRect } from './sketchGeometry';
@@ -22,7 +23,7 @@
     ontap: (item: SelItem) => void;
     onbackground: () => void;
     /** Plan (outline coordinates) and its corners for the corner flip markers. */
-    corners?: { plan: Plan; corners: CornerInfo[]; config: ScaffoldConfig } | null;
+    corners?: { plan: Plan; corners: CornerInfo[]; config: ScaffoldConfig; numbers?: CornerNumbers } | null;
     onflip?: (key: string) => void;
   }
   let p: Props = $props();
@@ -48,8 +49,27 @@
   const s = $derived(m.s);
   /** Corner markers, kept >= 50 px from the building corner so the corner dot stays tappable. */
   const markers = $derived(
-    p.corners && p.onflip ? cornerMarkers(p.corners.plan, p.corners.corners, p.corners.config, 50 * s) : [],
+    p.corners && p.onflip
+      ? cornerMarkers(p.corners.plan, p.corners.corners, p.corners.config, 50 * s, { numbers: p.corners.numbers, mitreGap: 14 * s })
+      : [],
   );
+  /** Wedges of the skew corners (outline coordinates, drawn in the fields group). */
+  const wedges = $derived(p.corners ? cornerWedges(p.corners.corners) : []);
+  /**
+   * Corner labels at skew corners move to the building side (mirrored at the corner point), so they do not hide the
+   * wedge, which lies outside where the label normally sits.
+   */
+  const labelPos = $derived.by(() => {
+    const out: Record<string, { x: number; y: number }> = {};
+    const mitreAt = (p.corners?.corners ?? [])
+      .filter((c) => wedges.some((w) => w.key === c.key))
+      .map((c) => ({ x: c.at.x + m.fieldShift.x, y: c.at.y + m.fieldShift.y }));
+    for (const c of m.corners) {
+      const hit = mitreAt.some((a) => Math.abs(a.x - c.x) <= 1.5 && Math.abs(a.y - c.y) <= 1.5);
+      out[c.id] = hit ? { x: 2 * c.x - c.labelPos.x, y: 2 * c.y - c.labelPos.y } : c.labelPos;
+    }
+    return out;
+  });
   const isSel = (kind: SelItem['kind'], id: string) => p.selection.some((x) => x.kind === kind && x.id === id);
 </script>
 
@@ -69,6 +89,10 @@
         <rect width={6 * s} height={6 * s} class="hatch-bg" />
         <line x1="0" y1="0" x2="0" y2={6 * s} class="hatch-line" stroke-width={1.6 * s} />
       </pattern>
+      <pattern id="dz-cdeck" patternUnits="userSpaceOnUse" width={5 * s} height={5 * s} patternTransform="rotate(45)">
+        <rect width={5 * s} height={5 * s} fill={CORNER_DECK_COLOR} />
+        <line x1="0" y1="0" x2="0" y2={5 * s} stroke="#fff" stroke-opacity="0.55" stroke-width={1.8 * s} />
+      </pattern>
     </defs>
 
     <!-- Scaffold fields -->
@@ -83,6 +107,13 @@
             font-size={10 * s}
             transform={`rotate(${f.angle} ${f.center.x} ${f.center.y})`}
           >{f.length}</text>
+        {/if}
+      {/each}
+      {#each wedges as w (w.key)}
+        {#if w.covered}
+          <polygon class="wedge covered" points={w.points} stroke-width={1 * s} />
+        {:else}
+          <polygon class="wedge open" points={w.points} stroke-width={2 * s} stroke-dasharray={`${4 * s} ${3 * s}`} />
         {/if}
       {/each}
     </g>
@@ -149,7 +180,7 @@
           <circle class="free-ring" cx={c.x} cy={c.y} r={14 * s} stroke-width={3 * s} />
         {/if}
         <circle class="dot" cx={c.x} cy={c.y} r={(sel ? 9 : 7) * s} stroke-width={2 * s} />
-        <text class="corner-label" x={c.labelPos.x} y={c.labelPos.y} font-size={12.5 * s} stroke-width={3.5 * s}>{c.label}</text>
+        <text class="corner-label" x={labelPos[c.id]?.x ?? c.labelPos.x} y={labelPos[c.id]?.y ?? c.labelPos.y} font-size={12.5 * s} stroke-width={3.5 * s}>{c.label}</text>
         <circle
           class="hit"
           role="button"
@@ -187,6 +218,8 @@
   .hatch-line { stroke: var(--hatch); }
   .fields, .dim, .strip, .face, .op, .glass, .swing, .free-ring, .dot { pointer-events: none; }
   .fields polygon { stroke: var(--sketch-bg); fill-opacity: 0.85; }
+  .fields .wedge.covered { fill: url(#dz-cdeck); fill-opacity: 1; }
+  .fields .wedge.open { fill: var(--warn-soft); fill-opacity: 0.7; stroke: var(--warn); stroke-linejoin: round; }
   .field-text {
     fill: #fff;
     font-weight: 700;
