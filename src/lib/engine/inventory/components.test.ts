@@ -38,6 +38,7 @@ describe('componentBom', () => {
     const plan: Plan = { walls: [{
       ...buildPlan(straight(800), STD, config).walls[0],
       solutions: [{ fields: [307, 109, 307, 157, 73, 109], totalLength: 1062, overhang: 0, fieldCount: 6 }],
+      selected: 0,
     }] };
     const d = demand(plan, config, defaultInventory());
     expect(d.get(id('deck', 307, 32))).toBe(6);

@@ -2,6 +2,7 @@
 import type { BomRule, Inventory, PartDemand, PartKind } from '../../domain/inventory';
 import type { Cm, WallPlan } from '../../domain/types';
 import { DEFAULT_HEIGHT_PARAMS, MAX_LEVELS } from '../height';
+import { needsEndGuard } from '../rules';
 import { simpleBom } from './bom';
 import { DECK_BOARD_WIDTH, MIN_DIAGONAL_FIELD, componentPartId, decksPerField, partKey } from './catalog';
 import { syncComponentParts } from './model';
@@ -12,12 +13,18 @@ export function planLevels(wp: WallPlan): number {
   return typeof l === 'number' && Number.isFinite(l) && l >= 1 ? Math.min(MAX_LEVELS, Math.round(l)) : 1;
 }
 
+/** Number of run ends (0–2) of a wall plan that need an end guardrail + end toeboard (see needsEndGuard). */
+export function endGuardCount(wp: WallPlan): number {
+  return (needsEndGuard(wp.requirement.start) ? 1 : 0) + (needsEndGuard(wp.requirement.end) ? 1 : 0);
+}
+
 /** Component bill of materials (Layher-Blitz-like frame scaffold), per wall run with n fields and L levels (WallPlan.levels, default 1), all levels fully decked:
  *  frames (kind 'frame', width = deck width): (n+1) × L;  base jacks: 2 × (n+1);
  *  decks (kind 'deck', length = field length, width 32): per field per level 2 for deck width 73, 3 for 109 (generally round(deckWidth/36));
  *  guardrails (kind 'guardrail', length = field length): 2 per field per level;  toeboards (length = field length): 1 per field per level;
  *  guardrail posts for the top level (kind 'guardrailPost', width = deck width): n+1 per run;
- *  end guardrail + end toeboard (width = deck width): 1 each per free run end per level (both ends of every run for now — corners are not handled yet);
+ *  end guardrail + end toeboard (width = deck width): 1 each per level per run end that needs a "Stirnseite" (needsEndGuard: free ends
+ *  and through ends at outer corners; not abutting ends, inner-corner through ends or inline joints; ends without corner info count as free);
  *  diagonals (kind 'diagonal', length = the field length it sits in; only fields >= 157): ceil(n/5) per level, placed in the longest fields;
  *  anchors (kind 'anchor'): estimate ceil(run length × levels × levelHeight / 250000) per run (1 per 25 m², Suva rule of thumb), at least 2.
  *  Demands are aggregated per part id; parts are matched in the inventory by system/kind/length/width, else the stable generated id is used.
@@ -50,8 +57,9 @@ export const componentBom: BomRule = (plan, config, inventory) => {
       add('toeboard', L, f);
     }
     add('guardrailPost', n + 1, undefined, w);
-    add('endGuardrail', 2 * L, undefined, w);
-    add('endToeboard', 2 * L, undefined, w);
+    const ends = endGuardCount(wp);
+    add('endGuardrail', ends * L, undefined, w);
+    add('endToeboard', ends * L, undefined, w);
     const diagonalFields = sol.fields.filter((f) => f >= MIN_DIAGONAL_FIELD).sort((a, b) => b - a).slice(0, Math.ceil(n / 5));
     for (const f of diagonalFields) add('diagonal', L, f);
     const runLength = sol.fields.reduce((s, f) => s + f, 0);

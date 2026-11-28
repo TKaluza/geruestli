@@ -2,6 +2,7 @@
 import type { Line3, LineKind, Model3D, Quad3, QuadKind, Vec3 } from '../domain/model3d';
 import type { Outline, Plan, Point, ScaffoldConfig, Wall } from '../domain/types';
 import { DEFAULT_HEIGHT_PARAMS, MAX_LEVELS, deckHeight, wallHeight, type HeightParams } from './height';
+import { needsEndGuard, solutionOffset } from './rules';
 import { deriveWallsWithSides } from './walls';
 
 /** Thickness of a wall of an open outline (cm). */
@@ -16,10 +17,11 @@ const fin = (v: number, fallback = 0) => (Number.isFinite(v) ? v : fallback);
 /**
  * 3D geometry of building and scaffold for drawing. Building: the outline extruded to its wall heights (closed outline:
  * wall quads + roof quad; open outline: each wall as a 25 cm thick slab on the building side). Scaffold per WallPlan:
- * for each level a deck quad per field (fieldLength set, at deckHeight(level), from wallGap to wallGap+deckWidth off
+ * the run starts at its actual position (RunSolution.offsetStart, else RunRequirement.offsetStart, so runs meet at
+ * corners as computed by cornerRule); for each level a deck quad per field (fieldLength set, at deckHeight(level), from wallGap to wallGap+deckWidth off
  * the wall), frames as vertical lines at every field boundary on the inner and outer standard from ground to the top
  * deck plus guardrail posts 100 above it, guardrail lines (at +50 and +100 above each deck) on the outer side per
- * field, end guardrails at both run ends, base jacks, one diagonal per 5 fields on the outer side. Opening lines on
+ * field, end guardrails at the run ends that need one (needsEndGuard: free ends, through ends at outer corners), base jacks, one diagonal per 5 fields on the outer side. Opening lines on
  * the wall face for wall.openings (drawn as rectangles from z=90 to z=210 for windows, 0 to 210 for doors, per storey
  * is not modelled). min/max = bounding box.
  *
@@ -87,7 +89,7 @@ export function buildModel3D(outline: Outline, plan: Plan, config: ScaffoldConfi
     const L = typeof wp.levels === 'number' && Number.isFinite(wp.levels) && wp.levels >= 1 ? Math.min(MAX_LEVELS, Math.round(wp.levels)) : 1;
     const wallId = wall.id;
     const P = (t: number, o: number, z: number): Vec3 => ({ x: wall.from.x + d.x * t + n.x * o, y: wall.from.y + d.y * t + n.y * o, z });
-    const t: number[] = [fin(wp.requirement.offsetStart)];
+    const t: number[] = [fin(solutionOffset(wp.requirement, sol))];
     for (const f of sol.fields) t.push(t[t.length - 1] + f);
     const inner = gap;
     const outer = gap + width;
@@ -115,7 +117,11 @@ export function buildModel3D(outline: Outline, plan: Plan, config: ScaffoldConfi
         quad('toeboard', [P(a, outer, z), P(b, outer, z), P(b, outer, z + TOEBOARD), P(a, outer, z + TOEBOARD)], { wallId, level });
         for (const r of [railHeight / 2, railHeight]) line('guardrail', P(a, outer, z + r), P(b, outer, z + r), { wallId, level });
       });
-      for (const te of [t[0], t[t.length - 1]]) {
+      const guarded = [
+        ...(needsEndGuard(wp.requirement.start) ? [t[0]] : []),
+        ...(needsEndGuard(wp.requirement.end) ? [t[t.length - 1]] : []),
+      ];
+      for (const te of guarded) {
         for (const r of [railHeight / 2, railHeight]) line('endGuardrail', P(te, inner, z + r), P(te, outer, z + r), { wallId, level });
       }
       // diagonals: longest field in each group of 5

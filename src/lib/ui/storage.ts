@@ -7,6 +7,7 @@ import type { Cm, ScaffoldConfig } from '../domain/types';
 import type { Measurement, Opening, Side, Sketch, SketchPoint, SketchWall } from '../domain/sketch';
 import type { Inventory, PartKind, PartType, StockEntry } from '../domain/inventory';
 import type { ScaffoldSystem } from '../domain/types';
+import { parseCornerOverrides, type CornerOverrides } from './corners';
 
 export type Mode = 'template' | 'designer';
 
@@ -28,15 +29,18 @@ export interface AppState {
   lager: boolean;
   /** Sketch view (top / iso + rotation), shared by both modes. */
   view: ViewState;
+  /** Corner through-run overrides (Outline.cornerThrough) per mode; keys refer to the walls of that mode's outline. */
+  corners: { template: CornerOverrides; designer: CornerOverrides };
 }
 
 export const STORAGE_KEY = 'geruestli.state.v1';
 /**
  * Version 2 added `inventory` and `lager`; version 3 added height/levels, per-wall heights, stock
- * mode, component parts and `view`. Older data is still loaded (missing fields → defaults).
+ * mode, component parts and `view`; version 4 added the corner overrides (`corners`, config.cornerThrough) and the
+ * config fields cornerGapMax, preferredOverhang and selectionMode. Older data is still loaded (missing fields → defaults).
  */
-const VERSION = 3;
-const READABLE_VERSIONS = [1, 2, 3];
+export const VERSION = 4;
+const READABLE_VERSIONS = [1, 2, 3, 4];
 
 export interface Store {
   load(): unknown;
@@ -75,9 +79,11 @@ function numRecord(v: unknown): Record<string, number> | null {
   return out;
 }
 
-function parseConfig(v: unknown, def: ScaffoldConfig): ScaffoldConfig {
+const isNonNeg = (v: unknown): v is number => isNum(v) && v >= 0;
+
+export function parseConfig(v: unknown, def: ScaffoldConfig): ScaffoldConfig {
   if (!isObj(v)) return def;
-  return {
+  const out: ScaffoldConfig = {
     systemId: isStr(v.systemId) ? v.systemId : def.systemId,
     deckWidth: isNum(v.deckWidth) ? v.deckWidth : def.deckWidth,
     wallGap: isNum(v.wallGap) ? v.wallGap : def.wallGap,
@@ -85,6 +91,15 @@ function parseConfig(v: unknown, def: ScaffoldConfig): ScaffoldConfig {
     height: isNum(v.height) && v.height > 0 ? v.height : (def.height ?? 600),
     levelsOverride: isPosInt(v.levelsOverride) ? v.levelsOverride : null,
   };
+  const gap = isNonNeg(v.cornerGapMax) ? v.cornerGapMax : def.cornerGapMax;
+  if (gap !== undefined) out.cornerGapMax = gap;
+  const pref = isNonNeg(v.preferredOverhang) ? v.preferredOverhang : def.preferredOverhang;
+  if (pref !== undefined) out.preferredOverhang = pref;
+  const mode = v.selectionMode === 'fewFields' || v.selectionMode === 'minOverhang' ? v.selectionMode : def.selectionMode;
+  if (mode !== undefined) out.selectionMode = mode;
+  const through = parseCornerOverrides(v.cornerThrough);
+  if (Object.keys(through).length > 0) out.cornerThrough = through;
+  return out;
 }
 
 function parseView(v: unknown, def: ViewState): ViewState {
@@ -220,6 +235,10 @@ export function parseState(raw: unknown, defaults: AppState): AppState {
     inventory: parseInventory(s.inventory) ?? defaults.inventory,
     lager: s.lager === true,
     view: parseView(s.view, defaults.view),
+    corners: {
+      template: parseCornerOverrides(isObj(s.corners) ? s.corners.template : undefined),
+      designer: parseCornerOverrides(isObj(s.corners) ? s.corners.designer : undefined),
+    },
   };
 }
 

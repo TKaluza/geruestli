@@ -1,24 +1,39 @@
 import type { CornerRule, Outline, PackingItem, Plan, ScaffoldConfig, ScaffoldSystem } from '../domain/types';
+import { cornerContexts, cornerOverrides } from './corners';
 import { wallHeight, wallLevels } from './height';
-import { simpleRule } from './rules';
+import { cornerRule, placeSolutions } from './rules';
+import { pickDefault } from './select';
 import { solveRun } from './solve';
 import { deriveWallsWithSides } from './walls';
 
 /**
- * Builds a complete plan: deriveWalls → rule → solveRun per wall; first solution selected. Walls with side 'none' get no WallPlan.
- * Fills WallPlan.levels (wallLevels) and WallPlan.height (wall.height ?? config.height ?? 600).
+ * Derived walls with their corner context (see cornerContexts), walls with side 'none' removed.
+ * Shared by buildPlan and buildPlanWithStock.
+ */
+export function scaffoldedWalls(outline: Outline, config: ScaffoldConfig) {
+  const items = deriveWallsWithSides(outline);
+  const ctx = cornerContexts(items, cornerOverrides(outline, config), outline.closed);
+  return items.map((it, i) => ({ ...it, context: ctx[i] })).filter((x) => x.side !== 'none');
+}
+
+/**
+ * Builds a complete plan: deriveWalls → corner contexts → rule → solveRun per wall. Default rule: cornerRule (runs
+ * meet cleanly at corners; pass simpleRule for the old wall-length runs). Solutions of corner-aware requirements get
+ * RunSolution.offsetStart (placeRun). selected = pickDefault(solutions, config). Walls with side 'none' get no
+ * WallPlan. Fills WallPlan.levels (wallLevels) and WallPlan.height (wall.height ?? config.height ?? 600).
  */
 export function buildPlan(
   outline: Outline,
   system: ScaffoldSystem,
   config: ScaffoldConfig,
-  rule: CornerRule = simpleRule,
+  rule: CornerRule = cornerRule,
 ): Plan {
   return {
-    walls: deriveWallsWithSides(outline).filter((x) => x.side !== 'none').map(({ wall }) => {
-      const requirement = rule(wall, config);
+    walls: scaffoldedWalls(outline, config).map(({ wall, context }) => {
+      const requirement = rule(wall, config, context);
+      const solutions = placeSolutions(requirement, solveRun(requirement, system.fieldLengths));
       return {
-        wall, requirement, solutions: solveRun(requirement, system.fieldLengths), selected: 0,
+        wall, requirement, solutions, selected: pickDefault(solutions, config),
         levels: wallLevels(wall, config), height: wallHeight(wall, config),
       };
     }),

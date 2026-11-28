@@ -115,6 +115,7 @@ describe('storage', () => {
     inventory: { systems: [{ id: 's', name: 'S', fieldLengths: [100], deckWidths: [70] }], parts: [], stock: [] },
     lager: false,
     view: { kind: 'top', rotation: 0 },
+    corners: { template: {}, designer: {} },
   };
 
   it('falls back on garbage', () => {

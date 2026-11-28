@@ -17,4 +17,8 @@ export const DEFAULT_CONFIG: ScaffoldConfig = {
   wallGap: 20,
   maxOverhang: 50,
   height: 600,
+  // UNVERIFIED ASSUMPTIONS (provisional values), see DEFAULT_CORNER_GAP_MAX / DEFAULT_PREFERRED_OVERHANG.
+  cornerGapMax: 10,
+  preferredOverhang: 30,
+  selectionMode: 'fewFields',
 };

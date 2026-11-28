@@ -1,16 +1,18 @@
 <script lang="ts">
-  import type { Cm, Outline, PackingItem, Plan, ScaffoldConfig, ShapeTemplate } from './lib/domain/types';
+  import type { Cm, CornerInfo, Outline, PackingItem, Plan, ScaffoldConfig, ShapeTemplate } from './lib/domain/types';
   import type { Sketch as SketchData } from './lib/domain/sketch';
   import type { Inventory } from './lib/domain/inventory';
   import type { Model3D } from './lib/domain/model3d';
-  import { DEFAULT_CONFIG, buildModel3D, buildPlanWithStock, defaultInventory, emptySketch, packingList, sketchFromOutline, templates } from './lib/engine/index';
+  import { DEFAULT_CONFIG, buildModel3D, buildPlanWithStock, defaultInventory, emptySketch, packingList, planCorners, sketchFromOutline, templates } from './lib/engine/index';
+  import { flipCorner, type CornerOverrides } from './lib/ui/corners';
+  import CornerPanel from './lib/ui/CornerPanel.svelte';
   import { errorMessage } from './lib/ui/format';
   import { normalizeConfig, stockInfo, stockMode, syncInventory, type StockInfo } from './lib/ui/stock';
   import { levelsNote } from './lib/ui/levels';
   import SketchViews from './lib/ui/SketchViews.svelte';
   import StockBanner from './lib/ui/StockBanner.svelte';
   import StockEditor from './lib/ui/StockEditor.svelte';
-  import { applySelections } from './lib/ui/planUtil';
+  import { applySelections, defaultSelections, dropSelections } from './lib/ui/planUtil';
   import { DEFAULT_VIEW, flushSave, loadState, scheduleSave, type AppState, type Mode, type ViewState } from './lib/ui/storage';
   import ShapePicker from './lib/ui/ShapePicker.svelte';
   import DimensionForm from './lib/ui/DimensionForm.svelte';
@@ -45,6 +47,7 @@
     inventory: inv0.inventory,
     lager: false,
     view: { ...DEFAULT_VIEW },
+    corners: { template: {}, designer: {} },
   });
 
   /** Stored inventories are re-synced (field parts ↔ lengths × widths); on error keep as loaded. */
@@ -71,6 +74,9 @@
   let lager = $state(initial.lager);
   /** Sketch view (top / iso + rotation), shared by both modes. */
   let view = $state<ViewState>(initial.view);
+  /** Corner through-run overrides per mode (keys refer to that mode's walls). */
+  let cornersTemplate = $state.raw<CornerOverrides>(initial.corners.template);
+  let cornersDesigner = $state.raw<CornerOverrides>(initial.corners.designer);
 
   $effect(() => {
     const snapshot: AppState = $state.snapshot({
@@ -83,6 +89,7 @@
       inventory,
       lager,
       view,
+      corners: { template: cornersTemplate, designer: cornersDesigner },
     }) as AppState;
     scheduleSave(snapshot);
   });
@@ -115,7 +122,7 @@
     if (!template) return { ok: false, error: 'Keine Grundformen verfügbar.' };
     if (!system) return { ok: false, error: inv0.error ? `Lager nicht verfügbar: ${inv0.error}` : 'Kein Gerüstsystem verfügbar.' };
     try {
-      const outline = template.build({ ...values });
+      const outline: Outline = { ...template.build({ ...values }), cornerThrough: { ...cornersTemplate } };
       const plan = buildPlanWithStock(outline, system, { ...cfg }, inventory);
       return { ok: true, outline, plan };
     } catch (e) {
@@ -131,6 +138,16 @@
       return { ok: true, outline: basePlan.outline, plan, packing: packingList(plan, { ...cfg }) };
     } catch (e) {
       return { ok: false, error: errorMessage(e) };
+    }
+  });
+
+  /** Corners with two runs (for the flip markers / list); empty on engine errors. */
+  const corners = $derived.by((): CornerInfo[] => {
+    if (!basePlan.ok) return [];
+    try {
+      return planCorners(basePlan.plan);
+    } catch {
+      return [];
     }
   });
 
@@ -173,11 +190,29 @@
     if (id === templateId) return;
     templateId = id;
     selections = {}; // walls of another shape are different walls
+    cornersTemplate = {};
   }
 
   function setValue(key: string, v: Cm) {
     if (!template) return;
     valuesByTemplate[template.id] = { ...values, [key]: v };
+  }
+
+  /** Swaps which run passes through the corner; the two walls get new solutions, so their choices are reset. */
+  function flipTemplateCorner(c: CornerInfo) {
+    cornersTemplate = flipCorner(cornersTemplate, c, corners.map((k) => k.key));
+    selections = dropSelections(selections, c.walls);
+  }
+
+  function flipTemplateKey(key: string) {
+    const c = corners.find((k) => k.key === key);
+    if (c) flipTemplateCorner(c);
+  }
+
+  function resetTemplateCorners() {
+    const changed = corners.filter((c) => c.through !== c.defaultThrough).flatMap((c) => c.walls);
+    cornersTemplate = {};
+    selections = dropSelections(selections, changed);
   }
 
   function selectSolution(wallId: string, index: number) {
@@ -191,6 +226,8 @@
     try {
       sketch = sketchFromOutline(basePlan.outline);
       designerSelections = {};
+      // The designer outline keeps the wall order (w0, w1, …), so the corner choices carry over.
+      cornersDesigner = { ...cornersTemplate };
       convertError = null;
       mode = 'designer';
       lager = false;
@@ -240,6 +277,8 @@
       onsketch={(next) => (sketch = next)}
       onconfig={(c) => (config = c)}
       onselections={(next) => (designerSelections = next)}
+      cornerOverrides={cornersDesigner}
+      oncorners={(next) => (cornersDesigner = next)}
       {view}
       onview={(v) => (view = v)}
     />
@@ -266,9 +305,10 @@
       <h2>Skizze</h2>
       <SketchViews {view} onview={(v) => (view = v)} model={model3d}>
         {#snippet top()}
-          {#if result.ok}<Sketch outline={result.outline} plan={result.plan} config={cfg} />{/if}
+          {#if result.ok}<Sketch outline={result.outline} plan={result.plan} config={cfg} {corners} onflip={flipTemplateKey} />{/if}
         {/snippet}
       </SketchViews>
+      <CornerPanel {corners} onflip={flipTemplateCorner} onreset={resetTemplateCorners} />
       <button type="button" class="btn accent to-designer" onclick={editInDesigner}>✎ Im Designer bearbeiten</button>
       {#if convertError}
         <div class="error" role="alert"><strong>Umwandlung nicht möglich</strong><p>{convertError}</p></div>
@@ -281,6 +321,7 @@
       <h2>Wände</h2>
       <WallResults
         plan={result.plan}
+        defaults={basePlan.ok ? defaultSelections(basePlan.plan) : undefined}
         onselect={selectSolution}
         overStock={stock.info?.over}
         onredistribute={stock.info?.limited ? () => (selections = {}) : undefined}

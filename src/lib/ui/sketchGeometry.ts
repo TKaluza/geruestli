@@ -3,6 +3,7 @@
  * works for arbitrary wall directions.
  */
 import type { Cm, Outline, Plan, Point, ScaffoldConfig, Vec } from '../domain/types';
+import { solutionOffset } from '../engine/index';
 import { fieldColor } from './colors';
 import { wallLabel } from './format';
 
@@ -53,7 +54,11 @@ function unit(from: Point, to: Point): Vec {
   return { x: dx / len, y: dy / len };
 }
 
-/** Scaffold field rectangles of the selected solutions, in outline coordinates. `corners` collects all rectangle corners (for bounding boxes). */
+/**
+ * Scaffold field rectangles of the selected solutions, in outline coordinates. Each run starts at the actual start of
+ * its selected solution (solutionOffset: may lie before the wall start at corners, or after it at inner corners /
+ * gaps). `corners` collects all rectangle corners (for bounding boxes).
+ */
 export function scaffoldFields(plan: Plan, config: ScaffoldConfig): { fields: FieldRect[]; corners: Point[] } {
   const fields: FieldRect[] = [];
   const corners: Point[] = [];
@@ -63,7 +68,8 @@ export function scaffoldFields(plan: Plan, config: ScaffoldConfig): { fields: Fi
     const n = wall.normal;
     const sol = wp.solutions[wp.selected];
     if (!sol) continue;
-    let along = requirement.offsetStart;
+    let along = solutionOffset(requirement, sol);
+    if (!Number.isFinite(along)) along = 0;
     sol.fields.forEach((len, i) => {
       const base = add(wall.from, d, along);
       const p0 = add(base, n, config.wallGap);

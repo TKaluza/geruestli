@@ -1,17 +1,34 @@
 <script lang="ts">
-  import type { Cm, Outline, Plan, ScaffoldConfig } from '../domain/types';
+  import type { Cm, CornerInfo, Outline, Plan, ScaffoldConfig } from '../domain/types';
   import { fieldColor } from './colors';
+  import { cornerMarkers } from './corners';
+  import CornerMarkers from './CornerMarkers.svelte';
   import { buildSketch } from './sketchGeometry';
 
   interface Props {
     outline: Outline;
     plan: Plan;
     config: ScaffoldConfig;
+    /** Corners with two runs (planCorners); markers are shown when `onflip` is given. */
+    corners?: CornerInfo[];
+    onflip?: (key: string) => void;
   }
-  let { outline, plan, config }: Props = $props();
+  let { outline, plan, config, corners = [], onflip }: Props = $props();
 
   const model = $derived(buildSketch(outline, plan, config));
   const fs = $derived(model.fontSize);
+
+  let widthPx = $state(358);
+  let vh = $state(800);
+  /** Drawing units per screen px (svg width 100 %, height capped at 75vh, aspect ratio kept). */
+  const u = $derived.by(() => {
+    const [, , w, h] = model.viewBox.split(' ').map(Number);
+    if (!(w > 0) || !(h > 0)) return 1;
+    const wp = Math.max(widthPx, 100);
+    const hp = Math.min((wp * h) / w, 0.75 * vh);
+    return Math.max(w / wp, h / hp);
+  });
+  const markers = $derived(onflip ? cornerMarkers(plan, corners, config) : []);
 
   /** Field lengths used in the sketch, longest first, for the legend. */
   const legend = $derived.by(() => {
@@ -27,7 +44,9 @@
   }
 </script>
 
-<figure class="sketch">
+<svelte:window bind:innerHeight={vh} />
+
+<figure class="sketch" bind:clientWidth={widthPx}>
   <svg viewBox={model.viewBox} role="img" aria-label="Skizze Grundriss mit Gerüstfeldern">
     {#if model.closed}
       <polygon class="building" points={model.outlinePoints} stroke-width={fs * 0.12} />
@@ -66,6 +85,10 @@
     {#each model.wallLabels as w (w.key)}
       <text class="wall-label" x={w.pos.x} y={w.pos.y} font-size={fs} stroke-width={fs * 0.2}>{w.text}</text>
     {/each}
+
+    {#if onflip && markers.length > 0}
+      <CornerMarkers {markers} {u} {onflip} />
+    {/if}
   </svg>
 
   {#if legend.length > 0}

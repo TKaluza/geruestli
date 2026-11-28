@@ -56,7 +56,7 @@ describe('buildModel3D', () => {
   it('rectangle: one deck quad per field and level, finite, bounding box covers building and top rail', () => {
     const plan = buildPlan(rect, STD, DEFAULT_CONFIG);
     const m = buildModel3D(rect, plan, DEFAULT_CONFIG);
-    const fields = plan.walls.reduce((s, wp) => s + wp.solutions[0].fields.length * wp.levels!, 0);
+    const fields = plan.walls.reduce((s, wp) => s + wp.solutions[wp.selected].fields.length * wp.levels!, 0);
     expect(m.quads.filter((q) => q.kind === 'deck')).toHaveLength(fields);
     expect(m.quads.filter((q) => q.kind === 'buildingWall')).toHaveLength(4);
     expect(m.quads.filter((q) => q.kind === 'buildingRoof')).toHaveLength(1);

@@ -102,7 +102,7 @@ describe('packingList', () => {
     expect(list.map((i) => [i.fieldLength, i.count])).toEqual([...expected].sort((a, b) => b[0] - a[0]));
     expect(list.every((i) => i.deckWidth === 73)).toBe(true);
     const total = list.reduce((a, i) => a + i.fieldLength * i.count, 0);
-    expect(total).toBe(plan.walls.reduce((a, wp) => a + wp.solutions[0].totalLength, 0));
+    expect(total).toBe(plan.walls.reduce((a, wp) => a + wp.solutions[wp.selected].totalLength, 0));
   });
 });
 

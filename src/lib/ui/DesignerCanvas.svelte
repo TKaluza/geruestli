@@ -1,5 +1,7 @@
 <script lang="ts">
-  import type { Point, Vec } from '../domain/types';
+  import type { CornerInfo, Plan, Point, ScaffoldConfig, Vec } from '../domain/types';
+  import { cornerMarkers } from './corners';
+  import CornerMarkers from './CornerMarkers.svelte';
   import type { OpeningPosition, Sketch } from '../domain/sketch';
   import type { FieldRect } from './sketchGeometry';
   import { buildDesigner } from './designerGeometry';
@@ -19,6 +21,9 @@
     highlightId: string | null;
     ontap: (item: SelItem) => void;
     onbackground: () => void;
+    /** Plan (outline coordinates) and its corners for the corner flip markers. */
+    corners?: { plan: Plan; corners: CornerInfo[]; config: ScaffoldConfig } | null;
+    onflip?: (key: string) => void;
   }
   let p: Props = $props();
 
@@ -41,6 +46,10 @@
     }),
   );
   const s = $derived(m.s);
+  /** Corner markers, kept >= 50 px from the building corner so the corner dot stays tappable. */
+  const markers = $derived(
+    p.corners && p.onflip ? cornerMarkers(p.corners.plan, p.corners.corners, p.corners.config, 50 * s) : [],
+  );
   const isSel = (kind: SelItem['kind'], id: string) => p.selection.some((x) => x.kind === kind && x.id === id);
 </script>
 
@@ -153,6 +162,12 @@
         />
       </g>
     {/each}
+
+    {#if p.onflip && markers.length > 0}
+      <g transform={`translate(${m.fieldShift.x} ${m.fieldShift.y})`}>
+        <CornerMarkers {markers} u={s} onflip={p.onflip} />
+      </g>
+    {/if}
   </svg>
 </div>
 

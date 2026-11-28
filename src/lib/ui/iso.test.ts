@@ -145,6 +145,7 @@ describe('storage of height, view and stock mode', () => {
     inventory: { systems: [{ id: 's', name: 'S', fieldLengths: [100], deckWidths: [70] }], parts: [], stock: [] },
     lager: false,
     view: { kind: 'top', rotation: 0 },
+    corners: { template: {}, designer: {} },
   };
   it('gives defaults for old data and restores new fields', () => {
     const old = parseState({ version: 2, state: { config: { wallGap: 10 } } }, defaults);

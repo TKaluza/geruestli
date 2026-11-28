@@ -2,9 +2,10 @@
 import type { Inventory } from '../../domain/inventory';
 import type { Cm, CornerRule, Outline, Plan, RunSolution, ScaffoldConfig, ScaffoldSystem, WallPlan } from '../../domain/types';
 import { wallHeight, wallLevels } from '../height';
-import { simpleRule } from '../rules';
+import { scaffoldedWalls } from '../plan';
+import { cornerRule, placeSolutions } from '../rules';
+import { pickDefault } from '../select';
 import { solveRun } from '../solve';
-import { deriveWallsWithSides } from '../walls';
 import { decksPerField } from './catalog';
 import { componentStock, fieldStock } from './model';
 
@@ -12,7 +13,7 @@ import { componentStock, fieldStock } from './model';
 interface Allocator {
   /** Per-field-length limits for a wall with `levels` levels (null / absent = unlimited). */
   limits(levels: number): Map<Cm, number | null>;
-  /** Subtracts the consumption of a wall's default solution. */
+  /** Subtracts the consumption of a wall's selected (default) solution. */
   consume(solution: RunSolution, levels: number): void;
 }
 
@@ -68,9 +69,10 @@ function componentAllocator(inventory: Inventory, system: ScaffoldSystem, config
 }
 
 /**
- * Like buildPlan, but stock-aware: walls are processed longest first; each wall's alternative
- * solutions are computed using only the field counts still available at its turn (after
- * subtracting the first/default solution of the walls processed before it); selected = 0.
+ * Like buildPlan (same corner contexts, default rule cornerRule, RunSolution.offsetStart), but stock-aware: walls
+ * are processed longest first; each wall's alternative solutions are computed using only the field counts still
+ * available at its turn (after subtracting the selected default solution, pickDefault, of the walls processed before
+ * it), so the default selection only picks solutions the stock allows whenever such solutions exist.
  * If a wall has no feasible solution with the remaining stock, it falls back to the unlimited
  * solutions (the shortage then shows in checkStock). The returned Plan keeps the walls in their
  * original order. With unlimited stock the result equals buildPlan.
@@ -86,11 +88,11 @@ export function buildPlanWithStock(
   system: ScaffoldSystem,
   config: ScaffoldConfig,
   inventory: Inventory,
-  rule: CornerRule = simpleRule,
+  rule: CornerRule = cornerRule,
 ): Plan {
-  const walls = deriveWallsWithSides(outline).filter((x) => x.side !== 'none').map(({ wall }) => ({
+  const walls = scaffoldedWalls(outline, config).map(({ wall, context }) => ({
     wall,
-    requirement: rule(wall, config),
+    requirement: rule(wall, config, context),
     levels: wallLevels(wall, config),
   }));
   const alloc = inventory.mode === 'components'
@@ -102,8 +104,10 @@ export function buildPlanWithStock(
     const { wall, requirement, levels } = walls[i];
     let solutions = solveRun(requirement, system.fieldLengths, 5, alloc.limits(levels));
     if (solutions.length === 0) solutions = solveRun(requirement, system.fieldLengths);
-    if (solutions[0]) alloc.consume(solutions[0], levels);
-    result[i] = { wall, requirement, solutions, selected: 0, levels, height: wallHeight(wall, config) };
+    solutions = placeSolutions(requirement, solutions);
+    const selected = pickDefault(solutions, config);
+    if (solutions[selected]) alloc.consume(solutions[selected], levels);
+    result[i] = { wall, requirement, solutions, selected, levels, height: wallHeight(wall, config) };
   }
   return { walls: result };
 }

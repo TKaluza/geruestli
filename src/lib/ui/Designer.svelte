@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Outline, PackingItem, Plan, Point, ScaffoldConfig, ScaffoldSystem, Vec } from '../domain/types';
+  import type { CornerInfo, Outline, PackingItem, Plan, Point, ScaffoldConfig, ScaffoldSystem, Vec } from '../domain/types';
   import type { Inventory } from '../domain/inventory';
   import type { OpeningPosition, Sketch, SketchSolution, WallOpeningCheck } from '../domain/sketch';
   import {
@@ -11,12 +11,15 @@
     emptySketch,
     openingCheck,
     packingList,
+    planCorners,
     removeLastWall,
     sketchToOutline,
     solveSketch,
   } from '../engine/index';
   import { errorMessage } from './format';
-  import { applySelections } from './planUtil';
+  import { applySelections, defaultSelections, dropSelections } from './planUtil';
+  import { flipCorner, isFlipped, pruneByWallCount, type CornerOverrides } from './corners';
+  import CornerPanel from './CornerPanel.svelte';
   import { stockInfo, stockMode, type StockInfo } from './stock';
   import type { Model3D } from '../domain/model3d';
   import { configHeight, levelsNote } from './levels';
@@ -48,8 +51,14 @@
     onlager?: () => void;
     view: ViewState;
     onview: (v: ViewState) => void;
+    /** Corner through-run overrides for the designer outline (Outline.cornerThrough). */
+    cornerOverrides: CornerOverrides;
+    oncorners: (next: CornerOverrides) => void;
   }
-  let { sketch, config, system, systems, inventory, selections, onsketch, onconfig, onselections, onlager, view, onview }: Props = $props();
+  let {
+    sketch, config, system, systems, inventory, selections, onsketch, onconfig, onselections, onlager, view, onview,
+    cornerOverrides, oncorners,
+  }: Props = $props();
 
   const warnCm = WARN_DEVIATION_CM;
   let selection = $state<SelItem[]>([]);
@@ -100,16 +109,18 @@
   type PlanResult =
     | { kind: 'none'; reason: string }
     | { kind: 'error'; error: string }
-    | { kind: 'ok'; outline: Outline; plan: Plan; packing: PackingItem[]; shift: Vec };
+    | { kind: 'ok'; outline: Outline; plan: Plan; defaults: Record<string, number>; packing: PackingItem[]; shift: Vec };
   const planResult = $derived.by((): PlanResult => {
     if (sketch.walls.length === 0) return { kind: 'none', reason: 'Noch keine Wände gezeichnet.' };
     if (!solved.ok) return { kind: 'error', error: solved.error };
     if (!sol) return { kind: 'none', reason: 'Keine Lösung.' };
     if (!system) return { kind: 'error', error: 'Kein Gerüstsystem verfügbar.' };
     try {
-      const outline = sketchToOutline(sketch, sol);
-      if (!outline) return { kind: 'none', reason: 'Die Wände bilden keinen zusammenhängenden Wandzug – Gerüstplanung nicht möglich.' };
-      const plan = applySelections(buildPlanWithStock(outline, system, { ...config }, inventory), selections);
+      const raw = sketchToOutline(sketch, sol);
+      if (!raw) return { kind: 'none', reason: 'Die Wände bilden keinen zusammenhängenden Wandzug – Gerüstplanung nicht möglich.' };
+      const outline: Outline = { ...raw, cornerThrough: { ...cornerOverrides } };
+      const base = buildPlanWithStock(outline, system, { ...config }, inventory);
+      const plan = applySelections(base, selections);
       // Translation outline → sketch coordinates (sketchToOutline shifts rounded coordinates to min 0).
       const used = new Set(sketch.walls.flatMap((w) => [w.a, w.b]));
       let mx = Infinity, my = Infinity;
@@ -120,11 +131,36 @@
         my = Math.min(my, Math.round(q.y));
       }
       const shift = Number.isFinite(mx) ? { x: mx, y: my } : { x: 0, y: 0 };
-      return { kind: 'ok', outline, plan, packing: packingList(plan, { ...config }), shift };
+      return { kind: 'ok', outline, plan, defaults: defaultSelections(base), packing: packingList(plan, { ...config }), shift };
     } catch (e) {
       return { kind: 'error', error: errorMessage(e) };
     }
   });
+  const corners = $derived.by((): CornerInfo[] => {
+    if (planResult.kind !== 'ok') return [];
+    try {
+      return planCorners(planResult.plan);
+    } catch {
+      return [];
+    }
+  });
+
+  function flip(c: CornerInfo) {
+    oncorners(flipCorner(cornerOverrides, c, corners.map((k) => k.key)));
+    onselections(dropSelections(selections, c.walls));
+  }
+
+  function flipKey(key: string) {
+    const c = corners.find((k) => k.key === key);
+    if (c) flip(c);
+  }
+
+  function resetCorners() {
+    const changed = corners.filter(isFlipped).flatMap((c) => c.walls);
+    oncorners({});
+    onselections(dropSelections(selections, changed));
+  }
+
   const stock = $derived.by((): { info: StockInfo | null; error: string | null } => {
     if (planResult.kind !== 'ok') return { info: null, error: null };
     try {
@@ -175,6 +211,7 @@
           if (Number.isInteger(i) && i < next.walls.length) keep[k] = v;
         }
         onselections(keep);
+        oncorners(pruneByWallCount(cornerOverrides, next.walls.length));
       }
       actionError = null;
       onsketch(next);
@@ -234,16 +271,20 @@
         {highlightId}
         ontap={tap}
         onbackground={() => { selection = []; highlightId = null; }}
+        corners={planResult.kind === 'ok' ? { plan: planResult.plan, corners, config } : null}
+        onflip={flipKey}
       />
       <p class="legend">
         <span class="sw hatch"></span> Gebäude
         <span class="sw free"></span> bewegliche Ecke
         <span class="sw diag"></span> Diagonale
         <span class="sw warn"></span> Abweichung ≥ {warnCm} cm
+        {#if corners.length > 0}<span class="sw corner"></span> Ecke tauschen{/if}
       </p>
       <p class="hint">Ecke oder Wand antippen zum Bearbeiten. Zwei Ecken antippen für ein Diagonalmass, Ecke + Wand für einen Abstand.</p>
         {/snippet}
       </SketchViews>
+      <CornerPanel {corners} onflip={flip} onreset={resetCorners} />
     </section>
 
     <section>
@@ -280,6 +321,7 @@
       {:else}
         <WallResults
           plan={planResult.plan}
+          defaults={planResult.defaults}
           onselect={(id, i) => onselections({ ...selections, [id]: i })}
           overStock={stock.info?.over}
           onredistribute={stock.info?.limited ? () => onselections({}) : undefined}
@@ -327,7 +369,7 @@
         onappend={(len, turn, mode) => apply(() => appendWall(sketch, len, turn, mode))}
         onclose={() => apply(() => closeChain(sketch))}
         onremovelast={() => apply(() => removeLastWall(sketch))}
-        onreset={() => { selection = []; highlightId = null; onselections({}); apply(() => emptySketch()); }}
+        onreset={() => { selection = []; highlightId = null; onselections({}); oncorners({}); apply(() => emptySketch()); }}
       />
     {/if}
   </div>
@@ -358,6 +400,7 @@
   .sw.free { background: var(--free); border-radius: 50%; width: 0.75rem; height: 0.75rem; }
   .sw.diag { height: 0; border-top: 2px dashed var(--ok); }
   .sw.warn { height: 0; border-top: 3px solid var(--danger); }
+  .sw.corner { width: 0.85rem; height: 0.85rem; border: 2px solid var(--accent); border-radius: 50%; background: var(--surface); }
   .hint { margin: 0.3rem 0 0; font-size: 0.86rem; color: var(--muted); }
   .error {
     padding: 0.75rem 1rem;
