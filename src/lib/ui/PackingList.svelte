@@ -2,14 +2,24 @@
   import type { StockCheck } from '../domain/inventory';
   import type { PackingItem } from '../domain/types';
   import { fieldColor } from './colors';
-  import { hasLimitedStock } from './stock';
+  import { KIND_LABEL, groupByKind, hasLimitedStock, partSize } from './stock';
 
   interface Props {
     items: PackingItem[];
     /** Stock check for the plan; stock columns appear when anything is limited. */
     stock?: StockCheck | null;
+    /** 'components': list the component lines of the stock check instead of fields. */
+    mode?: 'fields' | 'components';
+    /** Levels note for the field list, e.g. "Felder pro Lage; 3 Lagen". */
+    levelsNote?: string | null;
   }
-  let { items, stock = null }: Props = $props();
+  let { items, stock = null, mode = 'fields', levelsNote = null }: Props = $props();
+
+  const compLines = $derived(stock ? stock.lines.filter((l) => l.part.kind !== 'field' && (l.needed > 0 || l.missing > 0)) : []);
+  const compGroups = $derived(groupByKind(compLines, (l) => l.part, false));
+  const compLimited = $derived(compLines.some((l) => l.available !== null));
+  const compTotal = $derived(compLines.reduce((s, l) => s + l.needed, 0));
+  const compMissing = $derived(compLines.reduce((s, l) => s + l.missing, 0));
 
   const sorted = $derived(
     [...items].sort((a, b) => b.fieldLength - a.fieldLength || b.deckWidth - a.deckWidth),
@@ -42,7 +52,59 @@
   const totalMissing = $derived(stockRows.reduce((s, r) => s + r.missing, 0));
 </script>
 
-{#if items.length === 0}
+{#if mode === 'components' && items.length > 0}
+  {#if !stock}
+    <p class="empty">Einzelteilliste nicht verfügbar.</p>
+  {:else}
+    <table class="stock comp">
+      <thead>
+        <tr>
+          <th scope="col">Teil · Grösse</th>
+          <th scope="col" class="num">{compLimited ? 'benötigt' : 'Anzahl'}</th>
+          {#if compLimited}
+            <th scope="col" class="num">vorhanden</th>
+            <th scope="col" class="num">fehlt</th>
+          {/if}
+        </tr>
+      </thead>
+      {#each compGroups as g (g.kind)}
+        <tbody>
+          <tr class="group"><th scope="rowgroup" colspan={compLimited ? 4 : 2}>{KIND_LABEL[g.kind]}</th></tr>
+          {#each g.parts as l (l.part.id)}
+            <tr>
+              <td>
+                <span class="pname">{l.part.name}</span>
+                {#if partSize(l.part) && !l.part.name.includes(String(l.part.length ?? l.part.width ?? '¤'))}
+                  <span class="w">{partSize(l.part)}</span>
+                {/if}
+                {#if l.part.articleNo}<span class="art">Art.-Nr. {l.part.articleNo}</span>{/if}
+              </td>
+              <td class="num">{l.needed}</td>
+              {#if compLimited}
+                <td class="num avail">{l.available === null ? '∞' : l.available}</td>
+                <td class="num" class:missing={l.missing > 0}>{l.missing}</td>
+              {/if}
+            </tr>
+          {/each}
+        </tbody>
+      {/each}
+      <tfoot>
+        <tr>
+          <th scope="row">Teile total</th>
+          <td class="num">{compTotal}</td>
+          {#if compLimited}
+            <td></td>
+            <td class="num" class:missing={compMissing > 0}>{compMissing}</td>
+          {/if}
+        </tr>
+      </tfoot>
+    </table>
+    <p class="foot">
+      Alle Lagen zusammen. Verankerungen sind geschätzt (etwa 1 pro 25 m²). Ecken sind noch nicht berücksichtigt:
+      Stirngeländer und Stirnbretter werden an jedem Wandende gezählt.
+    </p>
+  {/if}
+{:else if items.length === 0}
   <p class="empty">Keine Felder geplant.</p>
 {:else if withStock}
   <table class="stock">
@@ -106,6 +168,9 @@
     </tfoot>
   </table>
 {/if}
+{#if mode !== 'components' && items.length > 0 && levelsNote}
+  <p class="foot">{levelsNote}. Für Einzelteile über alle Lagen im Lager «Einzelteile zählen» wählen.</p>
+{/if}
 
 <style>
   table {
@@ -139,4 +204,17 @@
     vertical-align: -0.1rem;
   }
   .empty { color: var(--muted); }
+  .group th {
+    padding-top: 0.9rem;
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    border-bottom: 2px solid var(--border);
+  }
+  .comp td { vertical-align: top; }
+  .pname { font-weight: 600; overflow-wrap: anywhere; }
+  .comp .w { display: block; }
+  .art { display: block; color: var(--muted); font-size: 0.78rem; font-variant-numeric: tabular-nums; }
+  .foot { margin: 0.5rem 0 0; font-size: 0.85rem; color: var(--muted); }
 </style>

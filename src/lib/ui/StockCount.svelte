@@ -6,10 +6,12 @@
     /** Visible label, e.g. "307 cm". */
     title: string;
     swatch?: string;
+    /** Small muted second line, e.g. article number. */
+    sub?: string;
     count: number | null;
     onchange: (count: number | null) => void;
   }
-  let { id, label, title, swatch, count, onchange }: Props = $props();
+  let { id, label, title, swatch, sub, count, onchange }: Props = $props();
 
   let text = $state('');
   let focused = $state(false);
@@ -56,6 +58,7 @@
   <label class="name" for={id}>
     {#if swatch}<span class="swatch" style:background={swatch}></span>{/if}
     {title}
+    {#if sub}<span class="subl">{sub}</span>{/if}
   </label>
   <input
     bind:this={input}
@@ -93,9 +96,19 @@
   }
   .row:last-child { border-bottom: 0; }
   .name {
+    min-width: 0;
     font-weight: 700;
     font-variant-numeric: tabular-nums;
-    white-space: nowrap;
+    overflow-wrap: break-word;
+    hyphens: auto;
+  }
+  .subl {
+    display: block;
+    font-weight: 400;
+    font-size: 0.78rem;
+    color: var(--muted);
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .swatch {
     display: inline-block;

@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Plan } from '../domain/types';
   import { compactFields, fieldCountText, overhangText, wallLabel } from './format';
+  import { levelsText, wallLevelsOf } from './levels';
 
   interface Props {
     plan: Plan;
@@ -23,11 +24,14 @@
 <div class="walls">
   {#each plan.walls as wp (wp.wall.id)}
     <article class="card">
-      <h3>{wallLabel(wp.wall.index)} – {wp.wall.length} cm</h3>
+      <div class="title">
+        <h3>{wallLabel(wp.wall.index)} – {wp.wall.length} cm</h3>
+        <span class="lv">{levelsText(wallLevelsOf(wp))}</span>
+      </div>
       <p class="req">
         Gerüstlänge {wp.requirement.minLength}{wp.requirement.maxLength !== wp.requirement.minLength
           ? `–${wp.requirement.maxLength}`
-          : ''} cm
+          : ''} cm{wp.height !== undefined ? ` · Höhe ${wp.height} cm` : ''}
       </p>
       {#if wp.solutions.length === 0}
         <p class="none">Keine passende Feldkombination gefunden.</p>
@@ -72,6 +76,17 @@
     background: var(--surface);
   }
   h3 { margin: 0; font-size: 1.15rem; }
+  .title { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+  .lv {
+    flex: none;
+    padding: 0.1rem 0.55rem;
+    border: 2px solid var(--accent);
+    border-radius: 999px;
+    color: var(--accent);
+    font-size: 0.85rem;
+    font-weight: 800;
+    white-space: nowrap;
+  }
   .req { margin: 0.1rem 0 0.6rem; color: var(--muted); font-size: 0.9rem; }
   .none { margin: 0; color: var(--danger); font-weight: 600; }
   .options { display: flex; flex-direction: column; gap: 0.4rem; }

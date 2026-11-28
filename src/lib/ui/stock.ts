@@ -67,7 +67,56 @@ export const KIND_LABEL: Record<PartKind, string> = {
   diagonal: 'Diagonalen',
   baseJack: 'Fussspindeln',
   anchor: 'Verankerungen',
+  guardrailPost: 'Geländerpfosten',
+  endGuardrail: 'Stirngeländer',
+  endToeboard: 'Stirnbordbretter',
 };
+
+/** Display order of component kinds (Lager and Packliste). */
+export const KIND_ORDER: PartKind[] = [
+  'frame', 'guardrailPost', 'baseJack', 'deck', 'guardrail', 'toeboard', 'endGuardrail', 'endToeboard', 'diagonal', 'anchor', 'field',
+];
+
+/** Stock mode of an inventory (absent = 'fields'). */
+export function stockMode(inventory: Inventory): 'fields' | 'components' {
+  return inventory.mode === 'components' ? 'components' : 'fields';
+}
+
+/** Size of a part: "307 × 32 cm", "307 cm", "Breite 73 cm" or "". */
+export function partSize(part: PartType): string {
+  if (part.length !== undefined && part.width !== undefined) return `${part.length} × ${part.width} cm`;
+  if (part.length !== undefined) return `${part.length} cm`;
+  if (part.width !== undefined) return `Breite ${part.width} cm`;
+  return '';
+}
+
+/** Component parts of a system grouped by kind (KIND_ORDER), sorted by width, then length. */
+export function componentGroups(inventory: Inventory, systemId: string): { kind: PartKind; parts: PartType[] }[] {
+  return groupByKind(inventory.parts.filter((p) => p.systemId === systemId && p.kind !== 'field'), (p) => p);
+}
+
+/** Groups items by the kind of their part in KIND_ORDER; items keep their order within a group unless `sortParts`. */
+export function groupByKind<T>(items: T[], part: (t: T) => PartType, sortParts = true): { kind: PartKind; parts: T[] }[] {
+  const groups = new Map<PartKind, T[]>();
+  for (const it of items) {
+    const k = part(it).kind;
+    const g = groups.get(k);
+    if (g) g.push(it);
+    else groups.set(k, [it]);
+  }
+  const rank = (k: PartKind) => {
+    const i = KIND_ORDER.indexOf(k);
+    return i < 0 ? KIND_ORDER.length : i;
+  };
+  return [...groups.entries()]
+    .sort((a, b) => rank(a[0]) - rank(b[0]))
+    .map(([kind, list]) => ({
+      kind,
+      parts: sortParts
+        ? [...list].sort((x, y) => (part(x).width ?? 0) - (part(y).width ?? 0) || (part(x).length ?? 0) - (part(y).length ?? 0))
+        : list,
+    }));
+}
 
 /** Stock count of a part; missing entry = unlimited (null). */
 export function stockOf(inventory: Inventory, partId: string): number | null {
@@ -133,7 +182,7 @@ export function hasLimitedStock(check: StockCheck): boolean {
   return check.lines.some((l) => l.available !== null);
 }
 
-/** "es fehlen 3 Felder" / "es fehlt 1 Feld" (fields only for now; other kinds as "Teile"). */
+/** "es fehlen 3 Felder" / "es fehlt 1 Feld"; components as "Teile". */
 export function shortageTitle(check: StockCheck): string {
   const n = check.totalMissing;
   const onlyFields = check.lines.every((l) => l.missing === 0 || l.part.kind === 'field');
@@ -157,14 +206,21 @@ export interface StockInfo {
 /** Stock check and over-stock markers for a plan with selections applied. Throws engine errors. */
 export function stockInfo(plan: Plan, config: ScaffoldConfig, inventory: Inventory): StockInfo {
   const check = checkStock(plan, config, inventory);
+  // Over-stock markers for alternatives only make sense when whole fields are counted.
+  if (stockMode(inventory) === 'components') return { check, limited: hasLimitedStock(check), over: {} };
   const limits = fieldStock(inventory, config.systemId, config.deckWidth);
   return { check, limited: hasLimitedStock(check), over: overStockAlternatives(plan, limits) };
 }
 
-/** Sets every part of a system to the same count (null = unlimited). */
-export function setAllStock(inventory: Inventory, systemId: string, count: number | null): Inventory {
+/** Sets every part of a system (optionally only fields / only components) to the same count (null = unlimited). */
+export function setAllStock(
+  inventory: Inventory,
+  systemId: string,
+  count: number | null,
+  which: 'all' | 'fields' | 'components' = 'all',
+): Inventory {
   return inventory.parts
-    .filter((p) => p.systemId === systemId)
+    .filter((p) => p.systemId === systemId && (which === 'all' || (which === 'fields') === (p.kind === 'field')))
     .reduce((inv, p) => setStock(inv, p.id, count), inventory);
 }
 

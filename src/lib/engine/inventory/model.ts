@@ -1,7 +1,8 @@
 /** Inventory model: systems, their part types and stock. Pure functions, inputs are never mutated. */
-import type { Inventory, PartType, StockEntry } from '../../domain/inventory';
+import type { Inventory, PartKind, PartType, StockEntry } from '../../domain/inventory';
 import type { Cm, ScaffoldSystem } from '../../domain/types';
 import { SYSTEMS } from '../systems';
+import { componentParts, partKey } from './catalog';
 
 /** Stable part id for a field of a system, e.g. `${systemId}:field:${length}x${width}`. */
 export function fieldPartId(systemId: string, length: Cm, width: Cm): string {
@@ -42,7 +43,7 @@ export function defaultInventory(): Inventory {
   return { systems, parts, stock: parts.map((p) => ({ partId: p.id, count: null })) };
 }
 
-/** Adds a new system (unique id, given name, copies the standard field lengths/deck widths) with its field parts, unlimited. */
+/** Adds a new system (unique id, given name, copies the standard field lengths/deck widths) with its field parts, unlimited (plus its component parts when the inventory uses components, see usesComponents). */
 export function addSystem(inventory: Inventory, name: string): Inventory {
   const ids = new Set(inventory.systems.map((s) => s.id));
   let n = 1;
@@ -53,17 +54,20 @@ export function addSystem(inventory: Inventory, name: string): Inventory {
   const id = `sys${n + 1}`; // n is the highest existing sysN, so this is unused
   const system = normalizeSystem({ id, name, fieldLengths: STANDARD.fieldLengths, deckWidths: STANDARD.deckWidths });
   const parts = fieldParts(system).filter((p) => !inventory.parts.some((q) => q.id === p.id));
-  return {
+  const next: Inventory = {
+    ...inventory,
     systems: [...inventory.systems, system],
     parts: [...inventory.parts, ...parts],
     stock: [...inventory.stock, ...parts.map((p) => ({ partId: p.id, count: null }))],
   };
+  return usesComponents(inventory) ? syncComponentParts(next, system) : next;
 }
 
 /**
  * Replaces a system (same id); field parts are synced to its fieldLengths × deckWidths
  * (lengths/widths sorted ascending, deduplicated, positive integers): new combinations get
  * unlimited stock, removed ones lose part and stock, existing ones keep their stock.
+ * When the inventory uses components (usesComponents) the system's component parts are synced the same way.
  * Unknown system id: input returned unchanged.
  */
 export function updateSystem(inventory: Inventory, system: ScaffoldSystem): Inventory {
@@ -91,11 +95,13 @@ export function updateSystem(inventory: Inventory, system: ScaffoldSystem): Inve
   const added = fieldParts(next).filter((p) => !present.has(`${p.length}x${p.width}`));
   const stock: StockEntry[] = inventory.stock.filter((e) => !removed.has(e.partId));
   for (const p of added) if (!stock.some((e) => e.partId === p.id)) stock.push({ partId: p.id, count: null });
-  return {
+  const result: Inventory = {
+    ...inventory,
     systems: inventory.systems.map((s) => (s.id === next.id ? next : s)),
     parts: [...kept, ...added],
     stock,
   };
+  return usesComponents(inventory) ? syncComponentParts(result, next) : result;
 }
 
 /** Removes a system with its parts and stock. The last remaining system cannot be removed (returns input unchanged). */
@@ -103,6 +109,7 @@ export function removeSystem(inventory: Inventory, systemId: string): Inventory 
   if (inventory.systems.length <= 1 || !inventory.systems.some((s) => s.id === systemId)) return inventory;
   const removed = new Set(inventory.parts.filter((p) => p.systemId === systemId).map((p) => p.id));
   return {
+    ...inventory,
     systems: inventory.systems.filter((s) => s.id !== systemId),
     parts: inventory.parts.filter((p) => !removed.has(p.id)),
     stock: inventory.stock.filter((e) => !removed.has(e.partId)),
@@ -139,4 +146,59 @@ export function fieldStock(inventory: Inventory, systemId: string, deckWidth: Cm
     else out.set(p.length, prev === null || c === null ? null : prev + c);
   }
   return out;
+}
+
+/** True when the inventory is in 'components' mode or already holds component (non-field) parts. */
+export function usesComponents(inventory: Inventory): boolean {
+  return inventory.mode === 'components' || inventory.parts.some((p) => p.kind !== 'field');
+}
+
+/**
+ * Syncs the component parts of one system to its field lengths / deck widths: missing parts are added with unlimited
+ * stock, existing ones (matched by system/kind/length/width) keep id and stock, component parts of the system that no
+ * longer fit (and duplicates) are removed with their stock unless `prune` is false. Field parts and other systems are
+ * untouched. Returns the input object when nothing changes.
+ */
+export function syncComponentParts(inventory: Inventory, system: ScaffoldSystem, prune = true): Inventory {
+  const wanted = componentParts(system);
+  const wantedKeys = new Set(wanted.map(partKey));
+  const present = new Set<string>();
+  const removed = new Set<string>();
+  const kept: PartType[] = [];
+  for (const p of inventory.parts) {
+    if (p.systemId !== system.id || p.kind === 'field') {
+      kept.push(p);
+      continue;
+    }
+    const key = partKey(p);
+    if (wantedKeys.has(key) && !present.has(key)) {
+      present.add(key);
+      kept.push(p);
+    } else if (prune) {
+      removed.add(p.id);
+    } else {
+      kept.push(p);
+    }
+  }
+  const added = wanted.filter((p) => !present.has(partKey(p)) && !kept.some((q) => q.id === p.id));
+  if (removed.size === 0 && added.length === 0) return inventory;
+  const stock: StockEntry[] = inventory.stock.filter((e) => !removed.has(e.partId));
+  for (const p of added) if (!stock.some((e) => e.partId === p.id)) stock.push({ partId: p.id, count: null });
+  return { ...inventory, parts: [...kept, ...added], stock };
+}
+
+/** Summed stock of the parts of a system matching kind (and length / width when given); null = unlimited (also when no such part exists). */
+export function componentStock(inventory: Inventory, systemId: string, kind: PartKind, length?: Cm, width?: Cm): number | null {
+  let total: number | null = null;
+  let found = false;
+  for (const p of inventory.parts) {
+    if (p.systemId !== systemId || p.kind !== kind) continue;
+    if (length !== undefined && p.length !== length) continue;
+    if (width !== undefined && p.width !== width) continue;
+    const c = stockOf(inventory, p.id);
+    if (c === null) return null;
+    total = (found ? total ?? 0 : 0) + c;
+    found = true;
+  }
+  return found ? total : null;
 }

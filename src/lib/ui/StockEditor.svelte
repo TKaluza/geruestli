@@ -1,8 +1,8 @@
 <script lang="ts">
   import type { Inventory } from '../domain/inventory';
-  import { removeSystem } from '../engine/index';
+  import { removeSystem, setStockMode } from '../engine/index';
   import { errorMessage } from './format';
-  import { addNamedSystem } from './stock';
+  import { addNamedSystem, stockMode } from './stock';
   import StockSystemCard from './StockSystemCard.svelte';
 
   interface Props {
@@ -16,6 +16,12 @@
   let { inventory, activeSystemId, modeName, onchange, onactivate }: Props = $props();
 
   let error = $state<string | null>(null);
+  const mode = $derived(stockMode(inventory));
+
+  function setMode(m: 'fields' | 'components') {
+    if (m === mode) return;
+    edit((inv) => setStockMode(inv, m));
+  }
 
   function edit(fn: (inv: Inventory) => Inventory) {
     try {
@@ -52,10 +58,23 @@
 </script>
 
 <div class="lager">
+  <div class="segmented stock-mode" role="radiogroup" aria-label="Was wird gezählt">
+    <button type="button" role="radio" aria-checked={mode === 'fields'} onclick={() => setMode('fields')}>Felder zählen</button>
+    <button type="button" role="radio" aria-checked={mode === 'components'} onclick={() => setMode('components')}>Einzelteile zählen</button>
+  </div>
+  <p class="explain">
+    {mode === 'fields'
+      ? 'Schnell: ganze Felder (Länge × Belagbreite) pro Lage zählen.'
+      : 'Genau: Rahmen, Beläge, Geländer usw. über alle Lagen zählen.'}
+  </p>
+
   <p class="note">
-    Der Bestand zählt vorerst <strong>ganze Felder</strong> (Feldlänge × Belagbreite). Einzelteile wie Rahmen,
-    Beläge und Geländer folgen mit der Gerüsthöhe. Die Berechnung in «{modeName}» berücksichtigt den Bestand
-    des aktiven Systems.
+    {#if mode === 'fields'}
+      Der Bestand zählt <strong>ganze Felder</strong> (Feldlänge × Belagbreite) für eine Lage.
+    {:else}
+      Der Bestand zählt <strong>Einzelteile</strong>; die Berechnung rechnet alle Lagen ein. Leere Teile = unbegrenzt (∞).
+    {/if}
+    Die Berechnung in «{modeName}» berücksichtigt den Bestand des aktiven Systems.
   </p>
 
   {#if error}
@@ -70,6 +89,7 @@
     <StockSystemCard
       system={s}
       {inventory}
+      {mode}
       active={s.id === activeSystemId}
       canDelete={inventory.systems.length > 1}
       onedit={edit}
@@ -83,6 +103,8 @@
 
 <style>
   .lager { display: flex; flex-direction: column; gap: 0.75rem; margin-top: 1rem; }
+  .stock-mode > button { min-height: 3rem; }
+  .explain { margin: -0.35rem 0 0; font-size: 0.88rem; color: var(--muted); }
   .note {
     margin: 0;
     padding: 0.6rem 0.9rem;

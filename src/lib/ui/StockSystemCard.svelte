@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Inventory } from '../domain/inventory';
+  import type { Inventory, PartType } from '../domain/inventory';
   import type { Cm, ScaffoldSystem } from '../domain/types';
   import { fieldPartId, setStock, updateSystem } from '../engine/index';
   import { fieldColor } from './colors';
@@ -7,9 +7,9 @@
     KIND_LABEL,
     LENGTH_BOUNDS,
     WIDTH_BOUNDS,
+    componentGroups,
     parseDimension,
-    partLabel,
-    partsByKind,
+    partSize,
     setAllStock,
     stockOf,
     withDimension,
@@ -22,6 +22,8 @@
   interface Props {
     system: ScaffoldSystem;
     inventory: Inventory;
+    /** Stock mode: whole fields or components. */
+    mode?: 'fields' | 'components';
     active: boolean;
     canDelete: boolean;
     /** Applies an inventory edit (the parent catches engine errors). */
@@ -29,7 +31,7 @@
     onactivate: () => void;
     ondelete: () => void;
   }
-  let { system, inventory, active, canDelete, onedit, onactivate, ondelete }: Props = $props();
+  let { system, inventory, mode = 'fields', active, canDelete, onedit, onactivate, ondelete }: Props = $props();
 
   // ---- Rename ----
   let renaming = $state(false);
@@ -76,11 +78,22 @@
   let chosenWidth = $state<Cm | null>(null);
   const width = $derived(chosenWidth !== null && system.deckWidths.includes(chosenWidth) ? chosenWidth : system.deckWidths[0]);
   const lengthsDesc = $derived([...system.fieldLengths].sort((a, b) => b - a));
-  const otherGroups = $derived(partsByKind(inventory, system.id).filter((g) => g.kind !== 'field'));
+  const groups = $derived(mode === 'components' ? componentGroups(inventory, system.id) : []);
   const partIds = $derived(new Set(inventory.parts.map((p) => p.id)));
+  /** Long lists start collapsed except small groups and groups with limited stock. */
+  const longList = $derived(groups.reduce((s, g) => s + g.parts.length, 0) > 12);
+  const limitedIn = (ids: string[]) => ids.filter((id) => stockOf(inventory, id) !== null).length;
+
+  /** Compact size for the narrow name column: "307 × 32", "307 cm", "73 cm". */
+  function shortSize(p: PartType): string {
+    if (p.length !== undefined && p.width !== undefined) return `${p.length} × ${p.width}`;
+    if (p.length !== undefined) return `${p.length} cm`;
+    if (p.width !== undefined) return `${p.width} cm`;
+    return '';
+  }
 
   function setAll(count: number | null) {
-    onedit((inv) => setAllStock(inv, system.id, count));
+    onedit((inv) => setAllStock(inv, system.id, count, mode === 'components' ? 'components' : 'fields'));
   }
 </script>
 
@@ -167,46 +180,62 @@
   {/each}
 
   <div class="stock">
-    <h4>Bestand Felder</h4>
-    {#if system.deckWidths.length > 1}
-      <div class="segmented widths" role="radiogroup" aria-label="Belagbreite für Bestand">
-        {#each system.deckWidths as w (w)}
-          <button type="button" role="radio" aria-checked={w === width} onclick={() => (chosenWidth = w)}>{w} cm</button>
+    {#if mode === 'fields'}
+      <h4>Bestand Felder</h4>
+      {#if system.deckWidths.length > 1}
+        <div class="segmented widths" role="radiogroup" aria-label="Belagbreite für Bestand">
+          {#each system.deckWidths as w (w)}
+            <button type="button" role="radio" aria-checked={w === width} onclick={() => (chosenWidth = w)}>{w} cm</button>
+          {/each}
+        </div>
+      {:else}
+        <p class="sub">Belagbreite {width} cm</p>
+      {/if}
+      <div class="rows">
+        {#each lengthsDesc as len (len)}
+          {@const pid = fieldPartId(system.id, len, width)}
+          {#if partIds.has(pid)}
+            <StockCount
+              id={`stk-${system.id}-${len}-${width}`}
+              label={`Feld ${len} × ${width} cm`}
+              title={`${len} cm`}
+              swatch={fieldColor(len)}
+              count={stockOf(inventory, pid)}
+              onchange={(c) => onedit((inv) => setStock(inv, pid, c))}
+            />
+          {/if}
         {/each}
       </div>
     {:else}
-      <p class="sub">Belagbreite {width} cm</p>
-    {/if}
-    <div class="rows">
-      {#each lengthsDesc as len (len)}
-        {@const pid = fieldPartId(system.id, len, width)}
-        {#if partIds.has(pid)}
-          <StockCount
-            id={`stk-${system.id}-${len}-${width}`}
-            label={`Feld ${len} × ${width} cm`}
-            title={`${len} cm`}
-            swatch={fieldColor(len)}
-            count={stockOf(inventory, pid)}
-            onchange={(c) => onedit((inv) => setStock(inv, pid, c))}
-          />
-        {/if}
+      <h4>Bestand Einzelteile</h4>
+      {#if groups.length === 0}
+        <p class="sub">Keine Einzelteile vorhanden.</p>
+      {/if}
+      {#each groups as g (g.kind)}
+        {@const limited = limitedIn(g.parts.map((x) => x.id))}
+        <details class="group" open={!longList || g.parts.length <= 3 || limited > 0}>
+          <summary>
+            <span class="gname">{KIND_LABEL[g.kind]}</span>
+            <span class="gcount">{g.parts.length} {g.parts.length === 1 ? 'Sorte' : 'Sorten'}{limited > 0 ? ` · ${limited} begrenzt` : ''}</span>
+          </summary>
+          <div class="rows">
+            {#each g.parts as p (p.id)}
+              <StockCount
+                id={`stk-${p.id}`}
+                label={p.name}
+                title={shortSize(p) || p.name}
+                sub={[partSize(p) ? p.name : '', p.articleNo ? `Art.-Nr. ${p.articleNo}` : ''].filter(Boolean).join(' · ')}
+                swatch={g.kind === 'deck' || g.kind === 'guardrail' || g.kind === 'toeboard' || g.kind === 'diagonal'
+                  ? (p.length !== undefined ? fieldColor(p.length) : undefined)
+                  : undefined}
+                count={stockOf(inventory, p.id)}
+                onchange={(c) => onedit((inv) => setStock(inv, p.id, c))}
+              />
+            {/each}
+          </div>
+        </details>
       {/each}
-    </div>
-
-    {#each otherGroups as g (g.kind)}
-      <h4>Bestand {KIND_LABEL[g.kind]}</h4>
-      <div class="rows">
-        {#each g.parts as p (p.id)}
-          <StockCount
-            id={`stk-${p.id}`}
-            label={p.name}
-            title={partLabel(p)}
-            count={stockOf(inventory, p.id)}
-            onchange={(c) => onedit((inv) => setStock(inv, p.id, c))}
-          />
-        {/each}
-      </div>
-    {/each}
+    {/if}
 
     <div class="quick">
       <button type="button" class="btn small" onclick={() => setAll(null)}>Alle unbegrenzt</button>
@@ -312,5 +341,28 @@
   .widths { margin-bottom: 0.35rem; }
   .sub { margin: 0 0 0.2rem; color: var(--muted); font-size: 0.9rem; }
   .rows { display: flex; flex-direction: column; }
+  .group { border-top: 1px solid var(--border); }
+  .group:last-of-type { border-bottom: 1px solid var(--border); }
+  summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    min-height: 3rem;
+    cursor: pointer;
+    list-style: none;
+    touch-action: manipulation;
+  }
+  summary::-webkit-details-marker { display: none; }
+  summary::before {
+    content: '▸';
+    flex: none;
+    width: 1rem;
+    color: var(--muted);
+    transition: transform 0.15s;
+  }
+  details[open] > summary::before { transform: rotate(90deg); }
+  .gname { flex: 1; font-weight: 700; }
+  .gcount { color: var(--muted); font-size: 0.85rem; }
   .quick { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; margin-top: 0.6rem; }
 </style>

@@ -16,4 +16,5 @@ export const DEFAULT_CONFIG: ScaffoldConfig = {
   deckWidth: 73,
   wallGap: 20,
   maxOverhang: 50,
+  height: 600,
 };

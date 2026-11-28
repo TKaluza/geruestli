@@ -7,3 +7,5 @@ export { solveRun } from './solve';
 export { buildPlan, packingList } from './plan';
 export * from './sketch';
 export * from './inventory';
+export * from './height';
+export { buildModel3D } from './model3d';

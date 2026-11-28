@@ -2,13 +2,16 @@
   import type { Cm, Outline, PackingItem, Plan, ScaffoldConfig, ShapeTemplate } from './lib/domain/types';
   import type { Sketch as SketchData } from './lib/domain/sketch';
   import type { Inventory } from './lib/domain/inventory';
-  import { DEFAULT_CONFIG, buildPlanWithStock, defaultInventory, emptySketch, packingList, sketchFromOutline, templates } from './lib/engine/index';
+  import type { Model3D } from './lib/domain/model3d';
+  import { DEFAULT_CONFIG, buildModel3D, buildPlanWithStock, defaultInventory, emptySketch, packingList, sketchFromOutline, templates } from './lib/engine/index';
   import { errorMessage } from './lib/ui/format';
-  import { normalizeConfig, stockInfo, syncInventory, type StockInfo } from './lib/ui/stock';
+  import { normalizeConfig, stockInfo, stockMode, syncInventory, type StockInfo } from './lib/ui/stock';
+  import { levelsNote } from './lib/ui/levels';
+  import SketchViews from './lib/ui/SketchViews.svelte';
   import StockBanner from './lib/ui/StockBanner.svelte';
   import StockEditor from './lib/ui/StockEditor.svelte';
   import { applySelections } from './lib/ui/planUtil';
-  import { flushSave, loadState, scheduleSave, type AppState, type Mode } from './lib/ui/storage';
+  import { DEFAULT_VIEW, flushSave, loadState, scheduleSave, type AppState, type Mode, type ViewState } from './lib/ui/storage';
   import ShapePicker from './lib/ui/ShapePicker.svelte';
   import DimensionForm from './lib/ui/DimensionForm.svelte';
   import SystemConfig from './lib/ui/SystemConfig.svelte';
@@ -41,6 +44,7 @@
     selections: { template: {}, designer: {} },
     inventory: inv0.inventory,
     lager: false,
+    view: { ...DEFAULT_VIEW },
   });
 
   /** Stored inventories are re-synced (field parts ↔ lengths × widths); on error keep as loaded. */
@@ -65,6 +69,8 @@
   let inventory = $state.raw<Inventory>(loadedInventory(initial.inventory));
   /** Lager tab shown; `mode` stays the drawing mode the results refer to. */
   let lager = $state(initial.lager);
+  /** Sketch view (top / iso + rotation), shared by both modes. */
+  let view = $state<ViewState>(initial.view);
 
   $effect(() => {
     const snapshot: AppState = $state.snapshot({
@@ -76,6 +82,7 @@
       selections: { template: selections, designer: designerSelections },
       inventory,
       lager,
+      view,
     }) as AppState;
     scheduleSave(snapshot);
   });
@@ -133,6 +140,17 @@
       return { info: stockInfo(result.plan, { ...cfg }, inventory), error: null };
     } catch (e) {
       return { info: null, error: errorMessage(e) };
+    }
+  });
+
+  /** 3D model, only computed while the iso view is shown. */
+  const model3d = $derived.by((): { ok: true; model: Model3D } | { ok: false; error: string } | null => {
+    if (view.kind !== 'iso') return null;
+    if (!result.ok) return { ok: false, error: result.error };
+    try {
+      return { ok: true, model: buildModel3D(result.outline, result.plan, { ...cfg }) };
+    } catch (e) {
+      return { ok: false, error: errorMessage(e) };
     }
   });
 
@@ -222,6 +240,8 @@
       onsketch={(next) => (sketch = next)}
       onconfig={(c) => (config = c)}
       onselections={(next) => (designerSelections = next)}
+      {view}
+      onview={(v) => (view = v)}
     />
   {:else}
   <section>
@@ -244,7 +264,11 @@
   {#if result.ok}
     <section>
       <h2>Skizze</h2>
-      <Sketch outline={result.outline} plan={result.plan} config={cfg} />
+      <SketchViews {view} onview={(v) => (view = v)} model={model3d}>
+        {#snippet top()}
+          {#if result.ok}<Sketch outline={result.outline} plan={result.plan} config={cfg} />{/if}
+        {/snippet}
+      </SketchViews>
       <button type="button" class="btn accent to-designer" onclick={editInDesigner}>✎ Im Designer bearbeiten</button>
       {#if convertError}
         <div class="error" role="alert"><strong>Umwandlung nicht möglich</strong><p>{convertError}</p></div>
@@ -265,7 +289,12 @@
 
     <section>
       <h2>Packliste</h2>
-      <PackingList items={result.packing} stock={stock.info?.check} />
+      <PackingList
+        items={result.packing}
+        stock={stock.info?.check}
+        mode={stockMode(inventory)}
+        levelsNote={levelsNote(result.plan)}
+      />
     </section>
   {:else}
     <section>

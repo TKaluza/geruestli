@@ -19,6 +19,15 @@
   --window: #3d9be0;
   --door: #a0632d;
   --hatch: #7d8894;
+  --iso-wall-0: #d9dfe6;
+  --iso-wall-1: #c9d1da;
+  --iso-wall-2: #b9c3ce;
+  --iso-wall-3: #a9b5c2;
+  --iso-roof: #eceff3;
+  --iso-edge: #7d8894;
+  --iso-ground: #eef0f2;
+  --iso-steel: #2b3138;
+  --iso-thin: #6b7682;
   --radius: 10px;
   --gutter: 1rem;
 }
@@ -44,6 +53,15 @@
     --window: #6cb8f0;
     --door: #d09060;
     --hatch: #7c8793;
+    --iso-wall-0: #46515d;
+    --iso-wall-1: #3b4550;
+    --iso-wall-2: #323b45;
+    --iso-wall-3: #29313a;
+    --iso-roof: #56626f;
+    --iso-edge: #8a96a3;
+    --iso-ground: #171c22;
+    --iso-steel: #d5dce3;
+    --iso-thin: #8f9aa6;
   }
 }
 

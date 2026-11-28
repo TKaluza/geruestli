@@ -10,6 +10,10 @@ import type { ScaffoldSystem } from '../domain/types';
 
 export type Mode = 'template' | 'designer';
 
+/** Sketch view: top-down plan or isometric (rotation in 90° steps). */
+export interface ViewState { kind: 'top' | 'iso'; rotation: 0 | 1 | 2 | 3 }
+export const DEFAULT_VIEW: ViewState = { kind: 'top', rotation: 0 };
+
 export interface AppState {
   mode: Mode;
   templateId: string;
@@ -22,12 +26,17 @@ export interface AppState {
   inventory: Inventory;
   /** Whether the Lager tab is shown (the drawing mode stays in `mode`). */
   lager: boolean;
+  /** Sketch view (top / iso + rotation), shared by both modes. */
+  view: ViewState;
 }
 
 export const STORAGE_KEY = 'geruestli.state.v1';
-/** Version 2 added `inventory` and `lager`; version 1 data is still loaded (inventory → default). */
-const VERSION = 2;
-const READABLE_VERSIONS = [1, 2];
+/**
+ * Version 2 added `inventory` and `lager`; version 3 added height/levels, per-wall heights, stock
+ * mode, component parts and `view`. Older data is still loaded (missing fields → defaults).
+ */
+const VERSION = 3;
+const READABLE_VERSIONS = [1, 2, 3];
 
 export interface Store {
   load(): unknown;
@@ -57,6 +66,7 @@ export const localStore: Store = {
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const isStr = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
+const isPosInt = (v: unknown): v is number => isNum(v) && Number.isInteger(v) && v > 0;
 
 function numRecord(v: unknown): Record<string, number> | null {
   if (!isObj(v)) return null;
@@ -72,7 +82,15 @@ function parseConfig(v: unknown, def: ScaffoldConfig): ScaffoldConfig {
     deckWidth: isNum(v.deckWidth) ? v.deckWidth : def.deckWidth,
     wallGap: isNum(v.wallGap) ? v.wallGap : def.wallGap,
     maxOverhang: isNum(v.maxOverhang) ? v.maxOverhang : def.maxOverhang,
+    height: isNum(v.height) && v.height > 0 ? v.height : (def.height ?? 600),
+    levelsOverride: isPosInt(v.levelsOverride) ? v.levelsOverride : null,
   };
+}
+
+function parseView(v: unknown, def: ViewState): ViewState {
+  if (!isObj(v)) return def;
+  const r = isNum(v.rotation) && Number.isInteger(v.rotation) ? ((((v.rotation % 4) + 4) % 4) as ViewState['rotation']) : def.rotation;
+  return { kind: v.kind === 'iso' ? 'iso' : v.kind === 'top' ? 'top' : def.kind, rotation: r };
 }
 
 function parseSide(v: unknown): Side {
@@ -110,6 +128,7 @@ export function parseSketch(v: unknown): Sketch | null {
       openings: Array.isArray(w.openings) ? w.openings.map(parseOpening).filter((o): o is Opening => o !== null) : [],
     };
     if (isNum(w.closingGap)) wall.closingGap = w.closingGap;
+    if (isNum(w.height) && w.height > 0) wall.height = w.height;
     walls.push(wall);
   }
   const wids = new Set(walls.map((w) => w.id));
@@ -126,8 +145,10 @@ export function parseSketch(v: unknown): Sketch | null {
   return { points, walls, measurements };
 }
 
-const PART_KINDS: PartKind[] = ['field', 'frame', 'deck', 'guardrail', 'toeboard', 'diagonal', 'baseJack', 'anchor'];
-const isPosInt = (v: unknown): v is number => isNum(v) && Number.isInteger(v) && v > 0;
+const PART_KINDS: PartKind[] = [
+  'field', 'frame', 'deck', 'guardrail', 'toeboard', 'diagonal', 'baseJack', 'anchor',
+  'guardrailPost', 'endGuardrail', 'endToeboard',
+];
 
 function cmList(v: unknown): number[] {
   if (!Array.isArray(v)) return [];
@@ -159,6 +180,7 @@ export function parseInventory(v: unknown): Inventory | null {
     if (isPosInt(x.length)) part.length = x.length;
     if (isPosInt(x.width)) part.width = x.width;
     if (isPosInt(x.height)) part.height = x.height;
+    if (isStr(x.articleNo)) part.articleNo = x.articleNo;
     parts.push(part);
   }
   const pids = new Set(parts.map((p) => p.id));
@@ -168,7 +190,9 @@ export function parseInventory(v: unknown): Inventory | null {
     if (x.count === null) stock.push({ partId: x.partId, count: null });
     else if (isNum(x.count) && x.count >= 0) stock.push({ partId: x.partId, count: Math.floor(x.count) });
   }
-  return { systems, parts, stock };
+  const inv: Inventory = { systems, parts, stock };
+  if (v.mode === 'components' || v.mode === 'fields') inv.mode = v.mode;
+  return inv;
 }
 
 /** Merges stored data into the defaults field by field; anything invalid falls back to the default. */
@@ -195,6 +219,7 @@ export function parseState(raw: unknown, defaults: AppState): AppState {
     },
     inventory: parseInventory(s.inventory) ?? defaults.inventory,
     lager: s.lager === true,
+    view: parseView(s.view, defaults.view),
   };
 }
 

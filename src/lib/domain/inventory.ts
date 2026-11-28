@@ -10,8 +10,10 @@
  */
 import type { Cm, Plan, ScaffoldConfig, ScaffoldSystem } from './types';
 
-/** Kind of stock part. Only 'field' is used for now; the others are reserved for the real component model. */
-export type PartKind = 'field' | 'frame' | 'deck' | 'guardrail' | 'toeboard' | 'diagonal' | 'baseJack' | 'anchor';
+/** Kind of stock part. 'field' = whole bay (mode 'fields'); the others are real components (mode 'components'). */
+export type PartKind =
+  | 'field' | 'frame' | 'deck' | 'guardrail' | 'toeboard' | 'diagonal' | 'baseJack' | 'anchor'
+  | 'guardrailPost' | 'endGuardrail' | 'endToeboard';
 
 /** A part type that can be held in stock, belonging to one scaffold system. */
 export interface PartType {
@@ -25,13 +27,21 @@ export interface PartType {
   width?: Cm;
   /** Reserved (frame height). */
   height?: Cm;
+  /** Manufacturer article number (e.g. Layher Blitz). */
+  articleNo?: string;
 }
 
 /** Stock of one part. count null = unlimited. */
 export interface StockEntry { partId: string; count: number | null }
 
 /** All systems, their part types and the stock held of each. */
-export interface Inventory { systems: ScaffoldSystem[]; parts: PartType[]; stock: StockEntry[] }
+export interface Inventory {
+  systems: ScaffoldSystem[];
+  parts: PartType[];
+  stock: StockEntry[];
+  /** Which parts the stock counts and which BOM is active; absent = 'fields'. */
+  mode?: 'fields' | 'components';
+}
 
 /** How many of a part a plan needs. */
 export interface PartDemand { partId: string; count: number }

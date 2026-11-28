@@ -22,6 +22,8 @@ export interface SketchWall {
   openings: Opening[];
   /** Optional measured rest from the last opening to corner b (check measurement). */
   closingGap?: Cm;
+  /** Optional per-wall height override (highest fall edge above ground, cm). */
+  height?: Cm;
 }
 
 interface MeasurementBase {

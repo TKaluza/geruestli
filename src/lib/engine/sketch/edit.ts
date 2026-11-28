@@ -137,7 +137,7 @@ export function removeLastWall(sketch: Sketch): Sketch {
 /**
  * Sketch from an outline: points p1… at the outline vertices, walls w1… per segment, one distance measurement per
  * wall (rounded length) and an assumed angle measurement at every corner (±90 when within 1° of a right angle,
- * otherwise the actual turn, so the shape stays determined). Sides: `outline.sides` if given, else the outside of a
+ * otherwise the actual turn, so the shape stays determined). Non-null `outline.heights` become SketchWall.height. Sides: `outline.sides` if given, else the outside of a
  * closed outline, else 'right' (open-outline convention). `outline.openings` become chained openings.
  */
 export function sketchFromOutline(outline: Outline): Sketch {
@@ -174,7 +174,10 @@ export function sketchFromOutline(outline: Outline): Sketch {
       openings.push({ id: o.id, kind: o.kind, gapBefore: o.offset - cursor, width: o.width });
       cursor = o.offset + o.width;
     }
-    sketch.walls.push({ id: `w${i + 1}`, a: a.id, b: b.id, scaffoldSide: outline.sides?.[seg] ?? auto, openings });
+    const wall: SketchWall = { id: `w${i + 1}`, a: a.id, b: b.id, scaffoldSide: outline.sides?.[seg] ?? auto, openings };
+    const height = outline.heights?.[seg];
+    if (typeof height === 'number' && Number.isFinite(height)) wall.height = height;
+    sketch.walls.push(wall);
     sketch.measurements.push({ id: mid(), type: 'distance', a: a.id, b: b.id, value: Math.round(Math.hypot(b.x - a.x, b.y - a.y)) });
   }
   const corners = closed ? segCount : segCount - 1;

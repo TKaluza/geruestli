@@ -1,9 +1,13 @@
 import type { CornerRule, Outline, PackingItem, Plan, ScaffoldConfig, ScaffoldSystem } from '../domain/types';
+import { wallHeight, wallLevels } from './height';
 import { simpleRule } from './rules';
 import { solveRun } from './solve';
 import { deriveWallsWithSides } from './walls';
 
-/** Builds a complete plan: deriveWalls → rule → solveRun per wall; first solution selected. Walls with side 'none' get no WallPlan. */
+/**
+ * Builds a complete plan: deriveWalls → rule → solveRun per wall; first solution selected. Walls with side 'none' get no WallPlan.
+ * Fills WallPlan.levels (wallLevels) and WallPlan.height (wall.height ?? config.height ?? 600).
+ */
 export function buildPlan(
   outline: Outline,
   system: ScaffoldSystem,
@@ -13,7 +17,10 @@ export function buildPlan(
   return {
     walls: deriveWallsWithSides(outline).filter((x) => x.side !== 'none').map(({ wall }) => {
       const requirement = rule(wall, config);
-      return { wall, requirement, solutions: solveRun(requirement, system.fieldLengths), selected: 0 };
+      return {
+        wall, requirement, solutions: solveRun(requirement, system.fieldLengths), selected: 0,
+        levels: wallLevels(wall, config), height: wallHeight(wall, config),
+      };
     }),
   };
 }

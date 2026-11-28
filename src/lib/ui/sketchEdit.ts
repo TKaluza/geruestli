@@ -294,6 +294,16 @@ export function setClosingGap(sketch: Sketch, wallId: string, gap: number | null
   });
 }
 
+/** Sets or (with null/undefined/<= 0) removes the per-wall height override. */
+export function setWallHeight(sketch: Sketch, wallId: string, height: number | null | undefined): Sketch {
+  return mapWall(sketch, wallId, (w) => {
+    const next = { ...w };
+    if (height == null || !(height > 0)) delete next.height;
+    else next.height = Math.round(height);
+    return next;
+  });
+}
+
 /** Rest from the end of the last opening to corner b according to the chain (may be negative). */
 export function openingRest(wall: SketchWall, length: number): number {
   return length - wall.openings.reduce((s, o) => s + o.gapBefore + o.width, 0);

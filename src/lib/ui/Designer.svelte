@@ -5,6 +5,7 @@
   import {
     WARN_DEVIATION_CM,
     appendWall,
+    buildModel3D,
     buildPlanWithStock,
     closeChain,
     emptySketch,
@@ -16,7 +17,11 @@
   } from '../engine/index';
   import { errorMessage } from './format';
   import { applySelections } from './planUtil';
-  import { stockInfo, type StockInfo } from './stock';
+  import { stockInfo, stockMode, type StockInfo } from './stock';
+  import type { Model3D } from '../domain/model3d';
+  import { configHeight, levelsNote } from './levels';
+  import type { ViewState } from './storage';
+  import SketchViews from './SketchViews.svelte';
   import StockBanner from './StockBanner.svelte';
   import * as E from './sketchEdit';
   import type { SelItem } from './sketchEdit';
@@ -41,8 +46,10 @@
     onconfig: (c: ScaffoldConfig) => void;
     onselections: (next: Record<string, number>) => void;
     onlager?: () => void;
+    view: ViewState;
+    onview: (v: ViewState) => void;
   }
-  let { sketch, config, system, systems, inventory, selections, onsketch, onconfig, onselections, onlager }: Props = $props();
+  let { sketch, config, system, systems, inventory, selections, onsketch, onconfig, onselections, onlager, view, onview }: Props = $props();
 
   const warnCm = WARN_DEVIATION_CM;
   let selection = $state<SelItem[]>([]);
@@ -126,6 +133,17 @@
       return { info: null, error: errorMessage(e) };
     }
   });
+  /** 3D model, only while the iso view is shown. */
+  const model3d = $derived.by((): { ok: true; model: Model3D } | { ok: false; error: string } | null => {
+    if (view.kind !== 'iso') return null;
+    if (planResult.kind === 'error') return { ok: false, error: planResult.error };
+    if (planResult.kind !== 'ok') return { ok: false, error: planResult.reason };
+    try {
+      return { ok: true, model: buildModel3D(planResult.outline, planResult.plan, { ...config }) };
+    } catch (e) {
+      return { ok: false, error: errorMessage(e) };
+    }
+  });
   const fieldData = $derived.by((): { fields: FieldRect[]; corners: Point[]; shift: Vec } => {
     if (planResult.kind !== 'ok') return { fields: [], corners: [], shift: { x: 0, y: 0 } };
     try {
@@ -200,6 +218,8 @@
 
   {#if sketch.walls.length > 0}
     <section bind:this={canvasEl}>
+      <SketchViews {view} {onview} model={model3d} isoHint="Bearbeiten nur in der Draufsicht: Ecken und Wände dort antippen.">
+        {#snippet top()}
       <DesignerCanvas
         {sketch}
         {pos}
@@ -222,6 +242,8 @@
         <span class="sw warn"></span> Abweichung ≥ {warnCm} cm
       </p>
       <p class="hint">Ecke oder Wand antippen zum Bearbeiten. Zwei Ecken antippen für ein Diagonalmass, Ecke + Wand für einen Abstand.</p>
+        {/snippet}
+      </SketchViews>
     </section>
 
     <section>
@@ -266,7 +288,12 @@
     </section>
     <section>
       <h2>Packliste</h2>
-      <PackingList items={planResult.packing} stock={stock.info?.check} />
+      <PackingList
+        items={planResult.packing}
+        stock={stock.info?.check}
+        mode={stockMode(inventory)}
+        levelsNote={levelsNote(planResult.plan)}
+      />
     </section>
   {:else if planResult.kind === 'error'}
     <div class="error" role="alert">
@@ -290,6 +317,8 @@
         {checks}
         onedit={(next) => apply(() => next)}
         onclear={() => (selection = [])}
+        defaultHeight={configHeight(config)}
+        levelsOverride={config.levelsOverride ?? null}
       />
     {:else}
       <AppendPanel

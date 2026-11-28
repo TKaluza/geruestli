@@ -121,6 +121,7 @@ describe('inventory persistence', () => {
     selections: { template: {}, designer: {} },
     inventory: { systems: [sysA], parts: [], stock: [] },
     lager: false,
+    view: { kind: 'top', rotation: 0 },
   };
 
   it('round-trips and drops invalid entries', () => {

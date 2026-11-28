@@ -4,6 +4,7 @@
   import MeasureEditor from './MeasureEditor.svelte';
   import OpeningsEditor from './OpeningsEditor.svelte';
   import * as E from './sketchEdit';
+  import { DEFAULT_HEIGHT, HEIGHT_BOUNDS, safeLevelInfo } from './levels';
   import type { Positions, SelItem } from './sketchEdit';
 
   interface Props {
@@ -15,6 +16,10 @@
     checks: Record<string, WallOpeningCheck>;
     onedit: (next: Sketch) => void;
     onclear: () => void;
+    /** Building height from the config (placeholder for the per-wall height). */
+    defaultHeight?: number;
+    /** Fixed levels from the config (null = automatic). */
+    levelsOverride?: number | null;
   }
   let p: Props = $props();
 
@@ -46,6 +51,10 @@
     { v: 'right', label: 'Seite B' },
     { v: 'none', label: 'kein Gerüst' },
   ];
+
+  const ownHeight = $derived(wall?.height ?? null);
+  const effHeight = $derived(ownHeight ?? p.defaultHeight ?? DEFAULT_HEIGHT);
+  const wallLevelInfo = $derived(safeLevelInfo(effHeight, p.levelsOverride));
 
   // ---- corner ----
   const corner = $derived(kind === 'corner' ? points[0] : null);
@@ -105,6 +114,29 @@
       </div>
       <p class="hint">A = links, B = rechts in Richtung {E_(wall.a)} → {E_(wall.b)}. Schraffiert = Gebäude.</p>
       <button type="button" class="btn small" onclick={() => p.onedit(E.flipAllSides(p.sketch))}>⇄ Gerüstseite überall wechseln</button>
+    </div>
+
+    <div class="block">
+      <label class="title" for="wall-height">Höhe dieser Wand</label>
+      <div class="row">
+        <CmInput
+          id="wall-height"
+          label="Höhe dieser Wand"
+          value={ownHeight}
+          placeholder={`${p.defaultHeight ?? DEFAULT_HEIGHT} (Gebäudehöhe)`}
+          allowEmpty
+          min={HEIGHT_BOUNDS.min}
+          max={HEIGHT_BOUNDS.max}
+          onchange={(v) => p.onedit(E.setWallHeight(p.sketch, wall.id, v))}
+        />
+        {#if ownHeight !== null}
+          <button type="button" class="btn small" onclick={() => p.onedit(E.setWallHeight(p.sketch, wall.id, null))}>Wie Gebäude</button>
+        {/if}
+      </div>
+      <p class="hint">
+        {ownHeight === null ? `Leer = Gebäudehöhe ${p.defaultHeight ?? DEFAULT_HEIGHT} cm.` : 'Eigene Höhe für diese Wand.'}
+        {#if wallLevelInfo.ok}{wallLevelInfo.info.text}{/if}
+      </p>
     </div>
 
     <div class="block">

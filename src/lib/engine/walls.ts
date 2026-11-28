@@ -19,7 +19,7 @@ import type { Side } from '../domain/sketch';
  * Collinear vertices (no real corner) are reported as 'outer'.
  *
  * With `outline.sides` the normals and joints follow the given scaffold sides (see deriveWallsWithSides), and
- * `outline.openings` are copied into `wall.openings`.
+ * `outline.openings` are copied into `wall.openings`, non-null `outline.heights` into `wall.height`.
  *
  * Lengths are rounded Euclidean lengths; walls need not be axis-aligned.
  * Consecutive duplicate points (zero-length segments) are skipped.
@@ -108,6 +108,8 @@ export function deriveWallsWithSides(outline: Outline): { wall: Wall; side: Side
     };
     const openings = outline.openings?.[segIndex[i]];
     if (openings) wall.openings = openings.map((o) => ({ ...o }));
+    const height = outline.heights?.[segIndex[i]];
+    if (typeof height === 'number' && Number.isFinite(height) && height >= 0) wall.height = height;
     out.push({ wall, side: hasSides ? side : 'auto' });
   }
   return out;

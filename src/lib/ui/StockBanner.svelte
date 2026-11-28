@@ -25,7 +25,7 @@
 {:else if info?.limited}
   <div class="banner good" role="status">
     <strong>Lager reicht</strong>
-    <span>Alle benötigten Felder sind am Lager.</span>
+    <span>Alle benötigten {info.check.lines.some((l) => l.part.kind !== 'field') ? 'Teile' : 'Felder'} sind am Lager.</span>
   </div>
 {/if}
 

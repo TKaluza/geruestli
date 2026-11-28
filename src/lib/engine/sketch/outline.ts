@@ -45,7 +45,8 @@ function chainOrder(sketch: Sketch): { walls: SketchWall[]; closed: boolean } | 
 
 /**
  * The walls as one chain (open or closed) with solved, rounded coordinates shifted so min x/y = 0; fills `sides`
- * and `openings` (positions from the opening chain along the rounded wall length). null if the walls do not form
+ * `openings` (positions from the opening chain along the rounded wall length) and `heights` (SketchWall.height, null
+ * when unset). null if the walls do not form
  * exactly one simple chain or there are no walls.
  */
 export function sketchToOutline(sketch: Sketch, solution: SketchSolution): Outline | null {
@@ -70,5 +71,6 @@ export function sketchToOutline(sketch: Sketch, solution: SketchSolution): Outli
     const b = points[(i + 1) % points.length];
     return openingCheck(w, Math.round(Math.hypot(b.x - a.x, b.y - a.y))).positions;
   });
-  return { points, closed: chain.closed, sides, openings };
+  const heights = chain.walls.map((w) => (typeof w.height === 'number' && Number.isFinite(w.height) ? w.height : null));
+  return { points, closed: chain.closed, sides, openings, heights };
 }
